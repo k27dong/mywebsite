@@ -1,5 +1,4 @@
 import { defineConfig, envField } from "astro/config"
-import vercel from "@astrojs/vercel"
 
 import sitemap from "@astrojs/sitemap"
 import tailwindcss from "@tailwindcss/vite"
@@ -26,9 +25,6 @@ export default defineConfig({
       }),
     },
   },
-  adapter: vercel({
-    webAnalytics: { enabled: true },
-  }),
   integrations: [
     sitemap(),
     icon({
