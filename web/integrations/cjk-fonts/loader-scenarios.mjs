@@ -17,7 +17,7 @@ const DESKTOP = { width: 1440, height: 900, mobile: false }
 const HOLD_MS = 2000
 // How long after T its fallback may start: timer and request latency, far below HOLD_MS.
 const TIMER_SLACK_MS = 200
-const CHROME_ONLY = new Set([4, 5, 8, 9, 10, 13])
+const CHROME_ONLY = new Set([4, 5, 8, 9, 10, 13, 14])
 const LOADER = await readFile(new URL("./loader.js", import.meta.url), "utf8")
 // T comes from the loader itself, so the checks follow it when it changes.
 const CACHED_FONT_TIMEOUT_MS = Number(LOADER.match(/CACHED_FONT_TIMEOUT_MS = (\d+)/)?.[1])
@@ -1099,6 +1099,137 @@ const SCENARIOS = {
       await settle(tab)
       probeChecks(check, "B", await drawn(tab, env), { page: faces })
     })
+  },
+
+  async 14(env, check) {
+    if (!env.router) throw new Error("scenario 14 needs Astro's ClientRouter")
+    const A = env.pages[env.pathA]
+    const B = env.pages[env.pathB]
+    const order = [C.body.mobile, ...C.background]
+    const held = A.site[order[0]]
+    // Held on the server, so only the page itself can end the request before the hold does.
+    const hold = { pattern: `*${basename(held)}`, ms: HOLD_MS }
+    for (const presses of [1, 2]) {
+      const label = presses === 1 ? "one press" : "two presses within 200 ms"
+      await env.withSession(async (session) => {
+        const tab = await session.tab(PHONE)
+        const errors = []
+        tab.page.on("Runtime.exceptionThrown", (e) => errors.push(e.exceptionDetails))
+        // Request times are on the browser's monotonic clock; this moves them to the wall clock.
+        let wall = 0
+        tab.page.on("Network.requestWillBeSent", (e) => (wall = (e.wallTime - e.timestamp) * 1000))
+        await tab.goto(env.pathA)
+        const deadline = Date.now() + 15000
+        while (!(await tab.requests()).some((r) => r.path === held)) {
+          if (Date.now() > deadline) throw new Error(`${held} was never requested`)
+          await sleep(100)
+        }
+        if (presses === 2) {
+          // The first navigation's page request then outlasts the second press, so both navigate.
+          await tab.page.send("Network.emulateNetworkConditions", {
+            offline: false,
+            latency: 300,
+            downloadThroughput: -1,
+            uploadThroughput: -1,
+          })
+        }
+        await tab.call("countPageLoads")
+        const mark = await tab.mark()
+        let pressed
+        await navigate(tab, env.pathB, async () => {
+          pressed = Date.now()
+          await tab.tap(env.pathB)
+          if (presses === 2) {
+            await sleep(100)
+            await tab.tap(env.pathB)
+          }
+        })
+        const first = (await tab.requests()).find((r) => r.path === held)
+        const ended = first.end == null ? null : Math.round(first.end + wall - pressed)
+        check(
+          `${label}: the ${order[0]} site request in flight at the press fails as aborted within 100 ms`,
+          first.failed === "net::ERR_ABORTED" && ended >= 0 && ended < 100,
+          show({ failed: first.failed, endedAfterPressMs: ended }),
+        )
+        if (presses === 2) {
+          const pages = tab.page
+            .requests()
+            .slice(mark)
+            // ClientRouter loads pages with fetch(); Astro's hover prefetch asks for B as well.
+            .filter((r) => r.type === "Fetch")
+            .map(chromeRequest)
+            .filter((r) => decodeURI(r.path) === env.pathB)
+          check(
+            `${label}: two navigations start less than 200 ms apart, the second cancelling the first`,
+            pages.length === 2 &&
+              pages[0].failed === "net::ERR_ABORTED" &&
+              pages[1].start - pages[0].start < 200,
+            show(pages.map((r) => [r.start, r.failed ?? "ok"])),
+          )
+        }
+        probeChecks(check, `${label}, B`, await drawn(tab, env), { page: facesOf(B) })
+        // waitBackground alone could return in the pause between the aborted request and its restart.
+        let { record } = await state(tab)
+        for (
+          const until = Date.now() + 30000;
+          !sameSet(recordedFaces(record, A), order) && Date.now() < until;
+        ) {
+          await sleep(200)
+          record = (await state(tab)).record
+        }
+        await waitBackground(tab)
+        const files = Object.values(B.page.mobile)
+        const own = (await tab.since(mark)).filter((r) => files.includes(r.path))
+        check(
+          `${label}: B's mobile files are requested`,
+          files.every((f) => own.some((r) => r.path === f)),
+          show(own.map((r) => r.path)),
+        )
+        const arrived = Math.max(...own.map((r) => r.end ?? Infinity))
+        const background = (await tab.requests())
+          .filter((r) => ["site", "manifest"].includes(kindOf(r.path)))
+          .sort((x, y) => x.start - y.start)
+        const again = background
+          .filter((r) => r.failed)
+          .map((a) => background.filter((r) => r.path === a.path && r.start > a.start))
+        check(
+          `${label}: each background request the press aborted is made again exactly once, after B's own files arrived, and completes`,
+          again.every(
+            (list) =>
+              list.length === 1 && list[0].start >= arrived && list[0].ok && !list[0].failed,
+          ),
+          show({
+            arrived,
+            again: again.map((list) => list.map((r) => [r.start, r.failed ?? "ok"])),
+          }),
+        )
+        const completed = background.filter((r) => r.ok && !r.failed).map((r) => r.path)
+        const wanted = [A.manifest, ...order.map((id) => A.site[id])]
+        check(
+          `${label}: the manifest and the ${order.join(", ")} site files each download exactly once`,
+          completed.length === wanted.length && sameSet(completed, wanted),
+          show(background.map((r) => [r.path, r.failed ?? "ok"])),
+        )
+        check(
+          `${label}: one background request at a time`,
+          background.every(
+            (r, i) => !i || (background[i - 1].end != null && r.start >= background[i - 1].end),
+          ),
+          show(background.map((r) => [r.path, r.start, r.end])),
+        )
+        const now = await state(tab)
+        check(
+          `${label}: the record ends with ${order.join(", ")}`,
+          sameSet(recordedFaces(now.record, A), order),
+          show(now.record),
+        )
+        check(
+          `${label}: no uncaught error or unhandled rejection`,
+          !errors.length,
+          show(errors.map((e) => e.exception?.description ?? e.text)),
+        )
+      }, hold)
+    }
   },
 }
 

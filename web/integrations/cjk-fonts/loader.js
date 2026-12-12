@@ -9,6 +9,9 @@
   const prefetched = {}
   let data
   let manifest
+  let loaded
+  let run
+  let navigation
 
   const width = () => (matchMedia(CJK.media.mobile).matches ? "mobile" : "desktop")
 
@@ -86,12 +89,12 @@
     })
   }
 
-  const download = async () => {
-    manifest = await (await fetch(data.manifest, { priority: "low" })).json()
+  const download = async (signal) => {
+    if (!manifest) manifest = await (await fetch(data.manifest, { priority: "low", signal })).json()
     for (const id of [CJK.body[width()]].concat(CJK.background)) {
       const url = data.site[id]
       if (read()[id] === url) continue
-      const res = await fetch(url, { priority: "low" })
+      const res = await fetch(url, { priority: "low", signal })
       const face = new FontFace(CJK.faces[id].family, await res.arrayBuffer(), {
         weight: CJK.faces[id].weight,
         display: "block",
@@ -102,6 +105,18 @@
       store(id, url)
     }
   }
+
+  const start = () =>
+    (window.requestIdleCallback || setTimeout)(() => {
+      if (!loaded || run || navigation) return
+      const signal = (run = new AbortController()).signal
+      download(signal).catch((error) => {
+        if (!signal.aborted || error.name !== "AbortError") throw error
+        // Only an aborted run starts again: a finished or failed one keeps run set.
+        run = 0
+        start()
+      })
+    })
 
   const prefetch = (event) => {
     const link = event.target.closest("a[href]")
@@ -121,8 +136,24 @@
 
   apply(document, true)
   if (!canLoad) return
-  addEventListener("load", () => (window.requestIdleCallback || setTimeout)(download))
+  addEventListener("load", () => {
+    loaded = 1
+    start()
+  })
   addEventListener("pointerover", prefetch)
   addEventListener("pointerdown", prefetch)
   document.addEventListener("astro:before-swap", (event) => apply(event.newDocument))
+  // The next page's own fonts get the connection to themselves until they have loaded.
+  document.addEventListener("astro:before-preparation", () => {
+    navigation = {}
+    if (run) run.abort()
+  })
+  document.addEventListener("astro:page-load", () => {
+    const current = navigation
+    fonts.ready.then(() => {
+      if (navigation !== current) return
+      navigation = 0
+      start()
+    })
+  })
 })()
