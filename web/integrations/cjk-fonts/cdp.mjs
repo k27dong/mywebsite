@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, stat } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { extname, join, normalize, sep } from "node:path"
@@ -24,9 +24,9 @@ const wildcard = (pattern) =>
 const header = (headers, name) =>
   (headers ?? []).find((h) => h.name.toLowerCase() === name)?.value ?? ""
 
-async function readDevToolsPort(profile, chrome) {
+async function readDevToolsPort(profile, stopped) {
   for (let i = 0; i < 300; i++) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited with code ${chrome.exitCode}`)
+    if (stopped()) throw new Error(`Chrome stopped before it opened DevTools: ${stopped()}`)
     const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "")
     const [port, path] = text.split("\n")
     if (port && path) return `ws://127.0.0.1:${port}${path}`
@@ -54,11 +54,30 @@ export async function launchChrome() {
     ],
     { stdio: "ignore" },
   )
-  const ws = new WebSocket(await readDevToolsPort(profile, chrome))
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true })
-    ws.addEventListener("error", reject, { once: true })
+  let failure = null
+  const exited = new Promise((resolve) => {
+    chrome.once("exit", resolve)
+    chrome.on("error", (error) => resolve((failure ??= error)))
   })
+  const stopped = () =>
+    failure?.message ??
+    (chrome.exitCode !== null ? `exit code ${chrome.exitCode}` : chrome.signalCode)
+  const removeProfile = async () => {
+    await exited
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+  let ws
+  try {
+    ws = new WebSocket(await readDevToolsPort(profile, stopped))
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true })
+      ws.addEventListener("error", reject, { once: true })
+    })
+  } catch (error) {
+    chrome.kill()
+    await removeProfile()
+    throw error
+  }
 
   let lastId = 0
   let closing = false
@@ -81,6 +100,10 @@ export async function launchChrome() {
   })
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`${method}: Chrome went away`))
+        return
+      }
       const id = ++lastId
       pending.set(id, { resolve, reject, method })
       ws.send(JSON.stringify({ id, method, params, sessionId }))
@@ -234,15 +257,20 @@ export async function launchChrome() {
     }
   }
 
+  let closed
   return {
     newPage,
-    async close() {
-      closing = true
-      if (chrome.exitCode !== null) return
-      const exited = new Promise((resolve) => chrome.once("exit", resolve))
-      await send("Browser.close").catch(() => chrome.kill())
-      await exited
-      ws.close()
+    close() {
+      closed ??= (async () => {
+        closing = true
+        try {
+          if (!stopped()) await send("Browser.close").catch(() => chrome.kill())
+        } finally {
+          await removeProfile()
+          ws.close()
+        }
+      })()
+      return closed
     },
   }
 }
@@ -277,6 +305,12 @@ export async function serveDir(dir, { stripLocal = false, hold } = {}) {
       return
     }
     if (holdUrl?.test(origin + req.url)) await sleep(hold.ms)
+    // Like the production Worker: a font load that reaches the server is a cache miss, and the
+    // empty 404 fails that face at once instead of downloading the whole site file.
+    if (path.startsWith("/_astro/cjk-site-") && req.headers["sec-fetch-dest"] === "font") {
+      res.writeHead(404, { "Cache-Control": "no-store", "Content-Length": 0 }).end()
+      return
+    }
     let file = normalize(join(root, path))
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403, { "Content-Type": TYPES[".txt"] }).end("Forbidden")

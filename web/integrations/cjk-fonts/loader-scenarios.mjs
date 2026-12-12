@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { cp, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises"
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
@@ -255,6 +255,8 @@ const chromeRequest = (r) => ({
 
 function chromeSession(base) {
   const browser = launchChrome()
+  // tab() reports a failed launch; this only keeps it from counting as unhandled before then.
+  browser.catch(() => {})
   return {
     async tab(options) {
       const page = await (await browser).newPage({ ...options, stripLocal: true })
@@ -324,31 +326,33 @@ const SAFARI_BRIDGE = `
 import json, sys
 from selenium import webdriver
 driver = webdriver.Safari()
-print(json.dumps({"ok": True}), flush=True)
-for line in sys.stdin:
-    cmd = json.loads(line)
-    try:
+try:
+    print(json.dumps({"ok": True}), flush=True)
+    for line in sys.stdin:
+        cmd = json.loads(line)
         op, value = cmd["op"], None
-        if op == "get":
-            driver.get(cmd["url"])
-        elif op == "script":
-            value = driver.execute_async_script(cmd["script"])
-        elif op == "size":
-            driver.set_window_size(cmd["width"], cmd["height"])
-        elif op == "new-tab":
-            driver.switch_to.new_window("tab")
-            value = driver.current_window_handle
-        elif op == "handle":
-            value = driver.current_window_handle
-        elif op == "switch":
-            driver.switch_to.window(cmd["handle"])
-        elif op == "quit":
-            driver.quit()
-        print(json.dumps({"ok": value}), flush=True)
         if op == "quit":
             break
-    except Exception as error:
-        print(json.dumps({"error": repr(error)}), flush=True)
+        try:
+            if op == "get":
+                driver.get(cmd["url"])
+            elif op == "script":
+                value = driver.execute_async_script(cmd["script"])
+            elif op == "size":
+                driver.set_window_size(cmd["width"], cmd["height"])
+            elif op == "new-tab":
+                driver.switch_to.new_window("tab")
+                value = driver.current_window_handle
+            elif op == "handle":
+                value = driver.current_window_handle
+            elif op == "switch":
+                driver.switch_to.window(cmd["handle"])
+            print(json.dumps({"ok": value}), flush=True)
+        except Exception as error:
+            print(json.dumps({"error": repr(error)}), flush=True)
+finally:
+    driver.quit()
+print(json.dumps({"ok": None}), flush=True)
 `
 
 async function safariBridge() {
@@ -381,6 +385,8 @@ async function safariBridge() {
 
 function safariSession(base) {
   const bridge = safariBridge()
+  bridge.catch(() => {})
+  let closed
   let current = null
   let opened = 0
   return {
@@ -448,7 +454,7 @@ Promise.resolve().then(() => ${source}).then((value) => done({ value }), (error)
       }
       return tab
     },
-    close: async () => (await bridge).call({ op: "quit" }),
+    close: () => (closed ??= bridge.then((b) => b.call({ op: "quit" }))),
   }
 }
 
@@ -1029,7 +1035,7 @@ function pageFile(path) {
 }
 
 // Fixture pages hold the __LOADER__ marker; serve a copy with the loader filled in as the build does.
-async function prepare(target, paths) {
+async function prepare(target, paths, keep) {
   const html = await Promise.all(paths.map((p) => readFile(join(target, pageFile(p)), "utf8")))
   if (!html.some((text) => text.includes("__LOADER__"))) return target
   const loader = (await readFile(new URL("./loader.js", import.meta.url), "utf8")).replace(
@@ -1037,6 +1043,7 @@ async function prepare(target, paths) {
     () => JSON.stringify(LOADER_CONSTANTS),
   )
   const copy = await mkdtemp(join(tmpdir(), "cjk-fixtures-"))
+  keep(copy)
   await cp(target, copy, { recursive: true })
   for (const entry of await readdir(copy, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".html")) continue
@@ -1079,87 +1086,117 @@ async function main() {
   if (needChrome.length) throw new Error(`scenarios ${needChrome} need Chrome's DevTools protocol`)
 
   const remote = /^https?:\/\//.test(target)
-  const dir = remote ? null : await prepare(target, [pathA, pathB, pathC])
+  const sessions = new Set()
+  let copy = null
+  let stopping = false
+  const cleanUp = async () => {
+    stopping = true
+    await Promise.allSettled([...sessions].map((session) => session.close()))
+    if (copy) await rm(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+  // Ctrl-C and crashes skip the finally below, so they release the browsers and folders here.
+  const abort = (code) => (reason) => {
+    console.error(typeof reason === "string" ? `${reason}: cleaning up` : reason)
+    cleanUp().finally(() => process.exit(code))
+  }
+  process.once("SIGINT", abort(130))
+  process.once("SIGTERM", abort(143))
+  process.once("uncaughtException", abort(1))
+  process.once("unhandledRejection", abort(1))
   const servers = []
-  const serve = async (hold) => {
-    const options = values.browser === "safari" ? { stripLocal: true, hold } : {}
-    const server = await serveDir(dir, options)
-    servers.push(server)
-    return server.url
-  }
-  const base = remote ? target.replace(/\/$/, "") : await serve()
-  const pages = {}
-  for (const path of [pathA, pathB, pathC]) pages[path] = await readContract(base, path)
-  const manifest = await (await fetch(new URL(pages[pathA].manifest, base))).json()
-  for (const path of [pathA, pathB, pathC]) {
-    if (show(canonical(manifest.pages[decodeURI(path)])) !== show(canonical(pages[path].page))) {
-      throw new Error(`the manifest's entry for ${path} differs from the page's own data`)
+  try {
+    const dir = remote
+      ? null
+      : await prepare(target, [pathA, pathB, pathC], (folder) => (copy = folder))
+    const serve = async (hold) => {
+      const options = values.browser === "safari" ? { stripLocal: true, hold } : {}
+      const server = await serveDir(dir, options)
+      servers.push(server)
+      return server.url
     }
-  }
-  const current500 = pages[pathA].site["500"]
-  const oldSite500 = dir
-    ? ((await readdir(join(dir, "_astro")).catch(() => []))
-        .filter((f) => /^cjk-site-500\.[0-9a-f]{10}\.woff2$/.test(f))
-        .map((f) => `/_astro/${f}`)
-        .find((f) => f !== current500) ?? null)
-    : null
+    const base = remote ? target.replace(/\/$/, "") : await serve()
+    const pages = {}
+    for (const path of [pathA, pathB, pathC]) pages[path] = await readContract(base, path)
+    const manifest = await (await fetch(new URL(pages[pathA].manifest, base))).json()
+    for (const path of [pathA, pathB, pathC]) {
+      if (show(canonical(manifest.pages[decodeURI(path)])) !== show(canonical(pages[path].page))) {
+        throw new Error(`the manifest's entry for ${path} differs from the page's own data`)
+      }
+    }
+    const current500 = pages[pathA].site["500"]
+    const oldSite500 = dir
+      ? ((await readdir(join(dir, "_astro")).catch(() => []))
+          .filter((f) => /^cjk-site-500\.[0-9a-f]{10}\.woff2$/.test(f))
+          .map((f) => `/_astro/${f}`)
+          .find((f) => f !== current500) ?? null)
+      : null
 
-  const env = {
-    browser: values.browser,
-    pathA,
-    pathB,
-    pathC,
-    pages,
-    router: pages[pathA].router,
-    widthCoded: pages[pathA].widthCoded,
-    oldSite500,
-    async sizes(paths) {
-      const out = {}
-      for (const p of paths) {
-        out[p] = (await (await fetch(new URL(p, base))).arrayBuffer()).byteLength
-      }
-      return out
-    },
-    async withSession(fn, hold) {
-      let sessionBase = base
-      if (values.browser === "safari" && hold) {
-        if (!dir) throw new Error("Safari needs a directory target: serveDir does the holding")
-        sessionBase = await serve(hold)
-      }
-      const session =
-        values.browser === "safari" ? safariSession(sessionBase) : chromeSession(sessionBase)
+    const env = {
+      browser: values.browser,
+      pathA,
+      pathB,
+      pathC,
+      pages,
+      router: pages[pathA].router,
+      widthCoded: pages[pathA].widthCoded,
+      oldSite500,
+      async sizes(paths) {
+        const out = {}
+        for (const p of paths) {
+          out[p] = (await (await fetch(new URL(p, base))).arrayBuffer()).byteLength
+        }
+        return out
+      },
+      async withSession(fn, hold) {
+        if (stopping) throw new Error("the run is stopping")
+        let sessionBase = base
+        if (values.browser === "safari" && hold) {
+          if (!dir) throw new Error("Safari needs a directory target: serveDir does the holding")
+          sessionBase = await serve(hold)
+        }
+        const session =
+          values.browser === "safari" ? safariSession(sessionBase) : chromeSession(sessionBase)
+        sessions.add(session)
+        try {
+          await fn(session)
+        } finally {
+          await session.close()
+          sessions.delete(session)
+        }
+      },
+    }
+
+    console.log(
+      `${values.browser} on ${base}${dir && dir !== target ? ` (a copy of ${target} in ${dir})` : ""}: ` +
+        `${env.router ? "ClientRouter navigation" : "before-swap checks"}, ` +
+        `${env.widthCoded ? "width-coded probes" : "platform-font probes"}`,
+    )
+    let failed = 0
+    let ran = 0
+    for (const n of only) {
+      if (stopping) break
+      ran++
+      const results = []
+      const check = (name, ok, detail) => results.push({ name, ok, detail })
       try {
-        await fn(session)
-      } finally {
-        await session.close()
+        await SCENARIOS[n](env, check)
+      } catch (error) {
+        results.push({ name: "runs to the end", ok: false, detail: error.stack })
       }
-    },
-  }
-
-  console.log(
-    `${values.browser} on ${base}${dir && dir !== target ? ` (a copy of ${target} in ${dir})` : ""}: ` +
-      `${env.router ? "ClientRouter navigation" : "before-swap checks"}, ` +
-      `${env.widthCoded ? "width-coded probes" : "platform-font probes"}`,
-  )
-  let failed = 0
-  for (const n of only) {
-    const results = []
-    const check = (name, ok, detail) => results.push({ name, ok, detail })
-    try {
-      await SCENARIOS[n](env, check)
-    } catch (error) {
-      results.push({ name: "runs to the end", ok: false, detail: error.stack })
+      const bad = results.filter((r) => !r.ok)
+      if (bad.length) failed++
+      console.log(`${bad.length ? "FAIL" : "PASS"} scenario ${n}`)
+      for (const r of results) {
+        console.log(`  ${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`)
+      }
     }
-    const bad = results.filter((r) => !r.ok)
-    if (bad.length) failed++
-    console.log(`${bad.length ? "FAIL" : "PASS"} scenario ${n}`)
-    for (const r of results) {
-      console.log(`  ${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`)
-    }
+    const summary = failed ? `${failed} of ${only.length} scenarios failed` : "all scenarios passed"
+    console.log(stopping ? `stopped after ${ran} of ${only.length} scenarios` : summary)
+    process.exitCode = failed ? 1 : 0
+  } finally {
+    for (const server of servers) await server.close()
+    await cleanUp()
   }
-  for (const server of servers) await server.close()
-  console.log(failed ? `${failed} of ${only.length} scenarios failed` : "all scenarios passed")
-  process.exitCode = failed ? 1 : 0
 }
 
 await main()
