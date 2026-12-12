@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'web/**'
+      - 'worker/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'astro.config.mjs'
@@ -29,8 +30,22 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - uses: actions/cache@v6
+        with:
+          path: node_modules/.astro
+          key: astro-${{ github.sha }}
+          restore-keys: astro-
+
       - name: Astro check
         run: pnpm check
 
+      - name: Test
+        run: pnpm test
+
       - name: Build
         run: pnpm build
+
+      - name: Check glyphs
+        run: node --experimental-strip-types web/integrations/cjk-fonts/check-glyphs.mjs dist
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
