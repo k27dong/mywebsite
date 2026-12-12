@@ -3,7 +3,6 @@ import { defineConfig, envField } from "astro/config"
 import sitemap from "@astrojs/sitemap"
 import tailwindcss from "@tailwindcss/vite"
 import icon from "astro-icon"
-import react from "@astrojs/react"
 
 export default defineConfig({
   site: "https://www.kefan.me/",
@@ -16,6 +15,9 @@ export default defineConfig({
     },
   },
   output: "static",
+  build: {
+    inlineStylesheets: "always",
+  },
   env: {
     schema: {
       PUBLIC_API_URL: envField.string({
@@ -30,7 +32,6 @@ export default defineConfig({
     icon({
       iconDir: "./web/icons",
     }),
-    react(),
   ],
   vite: {
     plugins: [tailwindcss()],
