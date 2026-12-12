@@ -12,7 +12,7 @@ const links = [
 
 <nav
   class="main-nav fixed top-0 left-0 z-[100] flex min-h-[var(--nav-height)] w-full items-center
-    gap-3.5 overflow-x-auto border-b border-black bg-[#f0f0f2] pr-[0.7em] max-[400px]:gap-2.5 sm:gap-4 md:gap-6"
+    gap-3.5 border-b border-black bg-[#f0f0f2] pr-[0.7em] max-[359px]:overflow-x-auto max-[400px]:gap-2.5 sm:gap-4 md:gap-6"
 >
   <a
     class="grid aspect-[1/1] h-[var(--nav-height)] place-content-center bg-black px-[1.2rem]
@@ -27,9 +27,9 @@ const links = [
   {
     links.map((link) => (
       <a
-        class="-my-4 py-4 text-[0.9rem] leading-[1] font-medium max-[400px]:text-[0.8rem] tracking-tight text-[var(--text-color)]
+        class="-my-4 py-4 text-[0.9rem] leading-[1] font-medium tracking-tight text-[var(--text-color)]
           uppercase no-underline [text-underline-offset:2px] hover:underline
-          active:translate-y-[1px] sm:text-[0.9rem] sm:tracking-normal"
+          active:translate-y-[1px] max-[400px]:text-[0.8rem] sm:text-[0.9rem] sm:tracking-normal"
         href={link.path}
       >
         {link.name}
