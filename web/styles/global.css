@@ -4,22 +4,44 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/fonts/jbmono-regular.woff2") format("woff2");
+  src: url("../assets/jbmono-regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
 }
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/fonts/jbmono-bold.woff2") format("woff2");
+  src: url("../assets/jbmono-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src:
+    local("Menlo Regular"),
+    local("Menlo-Regular"),
+    local("Droid Sans Mono"),
+    local("DroidSansMono"),
+    local("Courier New"),
+    local("CourierNewPSMT");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src:
+    local("Menlo Bold"),
+    local("Menlo-Bold"),
+    local("Courier New Bold"),
+    local("CourierNewPS-BoldMT");
+  font-weight: 700;
 }
 
 @theme {
-  --font-jbmono: "JetBrains Mono", sans-serif;
+  --font-jbmono: "JetBrains Mono", "JetBrains Mono Fallback", sans-serif;
   --font-sourcehan: "Source Han Serif", serif;
   --font-pagetitle:
     "Georgia", "Cambria", "Times New Roman", "Times", "Noto Serif SC ExtraBold", serif;
