@@ -13,7 +13,7 @@ export default defineConfig({
     shikiConfig: {
       theme: "dark-plus",
       defaultColor: false,
-      wrap: true,
+      wrap: false,
     },
   },
   output: "static",

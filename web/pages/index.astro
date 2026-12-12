@@ -5,9 +5,9 @@ import { GITHUB_LINK, LINKEDIN_LINK, RESUME_FILE } from "@/consts"
 import MainLayout from "@/layouts/MainLayout.astro"
 
 const links = [
-  { href: GITHUB_LINK, icon: "github" },
-  { href: LINKEDIN_LINK, icon: "linkedin-line" },
-  { href: RESUME_FILE, icon: "file-text" },
+  { href: GITHUB_LINK, icon: "github", label: "GitHub" },
+  { href: LINKEDIN_LINK, icon: "linkedin-line", label: "LinkedIn" },
+  { href: RESUME_FILE, icon: "file-text", label: "Resume" },
 ]
 ---
 
@@ -29,14 +29,15 @@ const links = [
       </a>
     </p>
 
-    <div class="relative flex justify-center space-x-8">
+    <div class="relative flex justify-center gap-8">
       {
         links.map((link) => (
           <a
             href={link.href}
             target="_blank"
             rel="noopener noreferrer"
-            class="hover:text-highlight transition-colors duration-200"
+            aria-label={link.label}
+            class="-m-2.5 p-2.5 hover:text-highlight transition-colors duration-200"
           >
             <Icon name={link.icon} class="text-2xl" />
           </a>

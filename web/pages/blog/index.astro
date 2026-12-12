@@ -33,15 +33,15 @@ let prev: number
           <>
             <div class="contents">
               {render && (
-                <span class="col-start-1 flex items-center gap-4">
+                <span class="col-start-1 flex items-center gap-4 self-baseline">
                   {curr}
                   <span class="hidden sm:block sm:flex-1 sm:border-t-[1px] sm:border-black" />
                 </span>
               )}
-              <Date class="col-start-3 content-center text-sm" date={post.data.date} />
+              <Date class="col-start-3 self-baseline text-sm" date={post.data.date} />
               <a
                 href={`/blog/${post.id}/`}
-                class="font-sourcehan col-start-5 text-xl leading-tight font-medium text-black
+                class="font-sourcehan col-start-5 self-baseline text-xl leading-tight font-medium text-black
                   underline decoration-1 underline-offset-2 hover:decoration-2"
               >
                 {post.data.title}

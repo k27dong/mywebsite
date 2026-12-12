@@ -94,10 +94,6 @@
     line-height: 1.6rem;
   }
 
-  .prose-codeblockwidth pre {
-    word-break: break-word;
-  }
-
   .prose-bqitalic blockquote {
     font-style: italic;
   }
