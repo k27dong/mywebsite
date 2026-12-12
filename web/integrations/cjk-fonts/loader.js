@@ -94,7 +94,7 @@
     if (!manifest) manifest = await (await fetch(data.manifest, { priority: "low", signal })).json()
     for (const id of [CJK.body[width()]].concat(CJK.background)) {
       const url = data.site[id]
-      if (read()[id] === url) continue
+      if (read()[id] === url || added[id] === url) continue
       const res = await fetch(url, { priority: "low", signal })
       const face = new FontFace(CJK.faces[id].family, await res.arrayBuffer(), {
         weight: CJK.faces[id].weight,

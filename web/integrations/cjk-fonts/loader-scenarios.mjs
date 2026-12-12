@@ -670,6 +670,21 @@ async function swapTo(tab, path) {
 
 const withHold = (env, options, hold) => (env.browser === "chrome" ? { ...options, hold } : options)
 
+const DENY_STORAGE = `{
+  const deny = () => { throw new DOMException("denied", "SecurityError") }
+  const storage = { getItem: deny, setItem: deny, removeItem: deny, clear: deny, key: deny }
+  Object.defineProperty(window, "localStorage", { configurable: true, get: () => storage })
+}`
+
+const LOG_ADDED_FACES = `{
+  const add = FontFaceSet.prototype.add
+  window.cjkAddedFaces = []
+  FontFaceSet.prototype.add = function (face) {
+    window.cjkAddedFaces.push(face.family.replace(/^["']|["']$/g, "") + " " + face.weight)
+    return add.call(this, face)
+  }
+}`
+
 const SCENARIOS = {
   async 1(env, check) {
     for (const [path, label] of [
@@ -937,13 +952,7 @@ const SCENARIOS = {
         const tab = await session.tab(PHONE)
         const errors = []
         tab.page.on("Runtime.exceptionThrown", (e) => errors.push(e.exceptionDetails))
-        await tab.page.send("Page.addScriptToEvaluateOnNewDocument", {
-          source: `{
-            const deny = () => { throw new DOMException("denied", "SecurityError") }
-            const storage = { getItem: deny, setItem: deny, removeItem: deny, clear: deny, key: deny }
-            Object.defineProperty(window, "localStorage", { configurable: true, get: () => storage })
-          }`,
-        })
+        await tab.page.send("Page.addScriptToEvaluateOnNewDocument", { source: DENY_STORAGE })
         await tab.goto(path)
         await waitBackground(tab)
         const label9 = `storage throws, ${label}`
@@ -955,6 +964,62 @@ const SCENARIOS = {
         )
       })
     }
+    const pause = "storage throws, a pause and a resume"
+    if (!env.router) {
+      check(`${pause}: needs Astro's ClientRouter (skipped)`, true)
+      return
+    }
+    const A = env.pages[env.pathA]
+    const order = [C.body.mobile, ...C.background]
+    // Held on the server, so the press lands after the first face is added and before the second.
+    const held = A.site[order[1]]
+    await env.withSession(
+      async (session) => {
+        const tab = await session.tab(PHONE)
+        const errors = []
+        tab.page.on("Runtime.exceptionThrown", (e) => errors.push(e.exceptionDetails))
+        await tab.page.send("Page.addScriptToEvaluateOnNewDocument", {
+          source: DENY_STORAGE + LOG_ADDED_FACES,
+        })
+        await tab.goto(env.pathA)
+        const deadline = Date.now() + 15000
+        while (!(await tab.requests()).some((r) => r.path === held)) {
+          if (Date.now() > deadline) throw new Error(`${held} was never requested`)
+          await sleep(100)
+        }
+        await tab.call("countPageLoads")
+        await navigate(tab, env.pathB, () => tab.tap(env.pathB))
+        const faces = order.map((id) => `${C.faces[id].family} ${C.faces[id].weight}`)
+        const addedFaces = () => tab.page.evaluate("window.cjkAddedFaces")
+        let added = await addedFaces()
+        for (
+          const until = Date.now() + 30000;
+          !added.includes(faces.at(-1)) && Date.now() < until;
+        ) {
+          await sleep(200)
+          added = await addedFaces()
+        }
+        await waitBackground(tab)
+        added = await addedFaces()
+        const tries = (await tab.requests()).filter((r) => r.path === held)
+        check(
+          `${pause}: the press aborts the ${order[1]} site request in flight, and the resumed download makes it again`,
+          tries.length === 2 && tries[0].failed === "net::ERR_ABORTED" && tries[1].ok,
+          show(tries.map((r) => r.failed ?? "ok")),
+        )
+        check(
+          `${pause}: one FontFace is added for each of ${order.join(", ")}`,
+          show(added) === show(faces),
+          show(added),
+        )
+        check(
+          `${pause}: no uncaught error`,
+          !errors.length,
+          show(errors.map((e) => e.exception?.description ?? e.text)),
+        )
+      },
+      { pattern: `*${basename(held)}`, ms: HOLD_MS },
+    )
   },
 
   async 10(env, check) {
