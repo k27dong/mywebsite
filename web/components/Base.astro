@@ -1,72 +1,32 @@
 ---
 import "../styles/global.css"
+import jbmRegular from "../assets/jbmono-regular.woff2?url"
+import jbmBold from "../assets/jbmono-bold.woff2?url"
 import { ClientRouter } from "astro:transitions"
 
 interface Props {
   title: string
   description: string
   image: string
-  hasMath?: boolean
+  ogType?: "website" | "article"
 }
 
 const canonicalURL = new URL(Astro.url.pathname, Astro.site)
 
-const { title, description, image, hasMath = false } = Astro.props
-
-const pathname = Astro.url.pathname
-const NEEDS_CJK =
-  pathname.startsWith("/blog") ||
-  pathname.startsWith("/book") ||
-  pathname.startsWith("/project")
+const { title, description, image, ogType = "website" } = Astro.props
 ---
 
 <!-- Global Metadata -->
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="theme-color" content="#f0f0f2" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
-<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<link rel="apple-touch-icon" sizes="57x57" href="/apple-touch-icon-57x57.png" />
-<link rel="apple-touch-icon" sizes="72x72" href="/apple-touch-icon-72x72.png" />
-<link rel="apple-touch-icon" sizes="76x76" href="/apple-touch-icon-76x76.png" />
-<link rel="apple-touch-icon" sizes="114x114" href="/apple-touch-icon-114x114.png" />
-<link rel="apple-touch-icon" sizes="120x120" href="/apple-touch-icon-120x120.png" />
-<link rel="apple-touch-icon" sizes="144x144" href="/apple-touch-icon-144x144.png" />
-<link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152x152.png" />
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <meta name="generator" content={Astro.generator} />
 
 <!-- Font preloads -->
-<link rel="preload" href="/fonts/jbmono-regular.woff2" as="font" type="font/woff2" crossorigin />
-<link rel="preload" href="/fonts/jbmono-bold.woff2" as="font" type="font/woff2" crossorigin />
-{
-  NEEDS_CJK && (
-    <>
-      <link
-        rel="preload"
-        href="/fonts/SourceHanSerifSC-Medium-subset.woff2"
-        as="font"
-        type="font/woff2"
-        crossorigin
-      />
-      <link
-        rel="preload"
-        href="/fonts/SourceHanSerifSC-Regular-subset.woff2"
-        as="font"
-        type="font/woff2"
-        crossorigin
-      />
-      <link
-        rel="preload"
-        href="/fonts/NotoSerifSC-ExtraBold-subset.woff2"
-        as="font"
-        type="font/woff2"
-        crossorigin
-      />
-    </>
-  )
-}
+<link rel="preload" href={jbmRegular} as="font" type="font/woff2" crossorigin />
+<link rel="preload" href={jbmBold} as="font" type="font/woff2" crossorigin />
 
 <!-- Canonical URL -->
 <link rel="canonical" href={canonicalURL} />
@@ -83,7 +43,7 @@ const NEEDS_CJK =
 <meta name="description" content={description} />
 
 <!-- Open Graph / Facebook -->
-<meta property="og:type" content="website" />
+<meta property="og:type" content={ogType} />
 <meta property="og:url" content={Astro.url} />
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
@@ -92,29 +52,8 @@ const NEEDS_CJK =
 <meta property="og:image:height" content="640" />
 
 <!-- Twitter -->
-<meta property="twitter:card" content="summary_large_image" />
+<meta property="twitter:card" content="summary" />
 <meta property="twitter:url" content={Astro.url} />
 <meta property="twitter:title" content={title} />
 <meta property="twitter:description" content={description} />
 <meta property="twitter:image" content={new URL(image, Astro.url)} />
-
-{
-  hasMath && (
-    <>
-      {/* MathJax */}
-      <script
-        type="text/javascript"
-        src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"
-        is:inline
-        async
-      />
-      <script is:inline>
-        {`document.addEventListener("astro:page-load", () => {
-          if (window.MathJax && window.MathJax.typesetPromise) {
-            window.MathJax.typesetPromise()
-          }
-        })`}
-      </script>
-    </>
-  )
-}

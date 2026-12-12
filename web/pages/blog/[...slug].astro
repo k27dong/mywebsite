@@ -21,9 +21,6 @@ const post = Astro.props as Post
 const { title, displaytitle, date } = post.data
 const { Content } = await render(post)
 
-const MATH_RE = /\$[^$\n]+\$|\\\(|\\\[/
-const hasMath = MATH_RE.test(post.body ?? "")
-
 const full_date = date.toLocaleDateString("en-US", {
   year: "numeric",
   month: "long",
@@ -31,12 +28,12 @@ const full_date = date.toLocaleDateString("en-US", {
 })
 ---
 
-<MainLayout title={displaytitle || title} tab_title={title} hasMath={hasMath}>
+<MainLayout title={displaytitle || title} tab_title={title} ogType="article">
   <Callout slot="callout">
     {full_date}
   </Callout>
 
-  <article class="w-full max-w-[1000px] px-[1.5rem] pb-24 sm:mx-auto md:px-24 lg:px-16">
+  <article class="w-full max-w-[1000px] min-w-0 px-[1.5rem] pb-24 sm:mx-auto md:px-24 lg:px-16">
     <Prose>
       <Content />
     </Prose>

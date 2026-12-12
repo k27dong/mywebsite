@@ -83,7 +83,7 @@ After all the above is set, our app is finally ready to launch!
 
 Visit [`https://hidden-stream-18515.herokuapp.com/`](https://hidden-stream-18515.herokuapp.com/) and see the result:
 
-<img class="mx-auto" src="/images/73316/5.png" width="70%"/>
+<img class="mx-auto" src="/images/73316/5.webp" alt="The app running on Heroku, showing pong from flask!" width="815" height="976" style="width: 70%" loading="lazy" decoding="async"/>
 
 ### Link to Custom Domain (Google Domain)
 

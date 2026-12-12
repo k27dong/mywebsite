@@ -1,0 +1,39 @@
+@font-face {
+  font-family: "Source Han Serif";
+  src: url("../../assets/NotoSerifCJKsc-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Source Han Serif";
+  src: url("../../assets/NotoSerifCJKsc-Medium.otf") format("opentype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Source Han Serif";
+  src: url("../../assets/NotoSerifCJKsc-SemiBold.otf") format("opentype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Source Han Serif";
+  src: url("../../assets/NotoSerifCJKsc-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Noto Serif SC ExtraBold";
+  src: url("../../assets/NotoSerifCJKsc-ExtraBold.otf") format("opentype");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: block;
+}
