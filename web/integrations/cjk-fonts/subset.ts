@@ -27,6 +27,10 @@ export const SUBSET_RECIPE = JSON.stringify({
   dropFeatures: ["locl", "vert", "vrt2", "vkrn", "vpal", "valt", "vhal"],
 })
 
+const WORKER = new URL("./subset-worker.mjs", import.meta.url)
+// The worker's code shapes every file it makes, so a change to it changes every cache key.
+const WORKER_SHA256 = createHash("sha256").update(readFileSync(WORKER)).digest("hex")
+
 interface Source {
   path: string
   sha256: string
@@ -61,7 +65,7 @@ export class FontSubsetter {
     this.#entryDir = entryDir
     this.#lanes = Array.from({ length: workers }, () => {
       const lane: Lane = {
-        worker: new Worker(new URL("./subset-worker.mjs", import.meta.url)),
+        worker: new Worker(WORKER),
         jobs: new Map(),
       }
       const stop = (error: unknown) => {
@@ -111,7 +115,7 @@ export class FontSubsetter {
     const source = this.#sources.get(face)!
     const sorted = Uint32Array.from(codePoints).sort()
     const key = createHash("sha256")
-      .update(`${source.sha256}|${SUBSET_RECIPE}|${sorted.join(",")}`)
+      .update(`${source.sha256}|${SUBSET_RECIPE}|${WORKER_SHA256}|${sorted.join(",")}`)
       .digest("hex")
     this.#used.add(`${key}.woff2`)
     // Two jobs for one key would both write <key>.tmp, and the second rename would fail.

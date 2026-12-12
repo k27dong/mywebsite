@@ -3,7 +3,7 @@ import Specificity from "@bramus/specificity"
 import { compile } from "css-select"
 import { type AnyNode, type Element, isTag, isText } from "domhandler"
 import { parseDocument } from "htmlparser2"
-import { type AtRule, type Root, type Rule, parse } from "postcss"
+import { type AtRule, type Root, type Rule, list, parse } from "postcss"
 
 import { chooseFace } from "./face-match.ts"
 import { BUCKET_MEDIA, type FaceId, type PageChars, isHan } from "./faces.ts"
@@ -88,14 +88,7 @@ interface SelectorInfo {
   key: string | null
 }
 
-const KEPT_PROPERTIES = new Set([
-  "font",
-  "font-family",
-  "font-weight",
-  "text-transform",
-  "content",
-  "display",
-])
+const KEPT_PROPERTIES = new Set(["font", "font-family", "font-weight", "text-transform", "content"])
 const GUARDED_PROPERTIES = new Set([
   "font",
   "font-family",
@@ -721,21 +714,40 @@ function contentText(style: Computed, env: Env): string {
   const content = specified(style, "content", env)
   if (content === "inherit") return style.parent ? contentText(style.parent, env) : ""
   if (typeof content !== "object") return ""
+  const value = content.value
   let text = ""
-  let depth = 0
-  for (let i = 0; i < content.value.length; ) {
-    const ch = content.value[i]
+  for (let i = 0; i < value.length; ) {
+    const ch = value[i]
     if (ch === '"' || ch === "'") {
-      const end = skipString(content.value, i)
-      if (depth === 0) text += unescapeCss(content.value.slice(i + 1, end - 1))
+      const end = skipString(value, i)
+      text += unescapeCss(value.slice(i + 1, end - 1))
       i = end
       continue
     }
     // what follows "/" is alternative text for assistive technology, which is not drawn
-    if (ch === "/" && depth === 0) break
-    if (ch === "(") depth++
-    if (ch === ")") depth--
-    i++
+    if (ch === "/") break
+    const end = skipIdent(value, i)
+    if (end === i || value[end] !== "(") {
+      i = Math.max(end, i + 1)
+      continue
+    }
+    const close = closingParen(value, end)
+    const name = unescapeCss(value.slice(i, end)).toLowerCase()
+    if (name === "attr") {
+      throw new UnsupportedCssError(`attr() in content "${value}" is not supported`)
+    }
+    if (name === "counter" || name === "counters") {
+      const args = list.comma(value.slice(end + 1, close))
+      const counterStyle = args[name === "counter" ? 1 : 2] ?? "decimal"
+      // a decimal counter adds only ASCII digits and "-", which every subset has
+      if (counterStyle.toLowerCase() !== "decimal") {
+        throw new UnsupportedCssError(
+          `the counter style "${counterStyle}" in content "${value}" is not supported`,
+        )
+      }
+      if (name === "counters") text += unescapeCss(args[1]?.slice(1, -1) ?? "")
+    }
+    i = close + 1
   }
   return text
 }

@@ -116,6 +116,30 @@ it("pseudoContent", () => {
   expect(chars(r.desktop, "400")).toBe("注文尾")
 })
 
+it("pseudoContentCounters", () => {
+  const r = collect(
+    `${STACK}.n::before{content:counter(item) COUNTER(item,Decimal) "、" counters(item,"之") url("图.png")}`,
+    `<p class="s n">文</p>`,
+  )
+  expect(chars(r.mobile, "400")).toBe("、之文")
+  expect(chars(r.desktop, "400")).toBe("、之文")
+})
+
+it("pseudoContentAttrAndOtherCounterStylesThrow", () => {
+  const body = `<p class="s n">文</p>`
+  for (const content of [
+    "attr(data-note)",
+    `"注" ATTR(title)`,
+    "counter(item,cjk-decimal)",
+    `counters(item,".",upper-roman)`,
+    "counter(item,symbols(cyclic '甲'))",
+  ]) {
+    expect(() => collect(`${STACK}.n::before{content:${content}}`, body)).toThrow(
+      UnsupportedCssError,
+    )
+  }
+})
+
 it("placeholderValueOption", () => {
   const r = collect(
     `${STACK}input::placeholder{font-weight:700}`,

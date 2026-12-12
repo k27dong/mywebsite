@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url"
 import { MissingGlyphError, checkCoverage } from "./coverage.ts"
 import { type PageFonts, injectHead, pagePath, renderHead } from "./emit.ts"
 import { type Bucket, FACES, type FaceId, type PageChars, isHan } from "./faces.ts"
-import { UnsupportedCssError } from "./media.ts"
 import { collectPageChars } from "./page-text.ts"
 import { FontSubsetter } from "./subset.ts"
 
@@ -102,7 +101,7 @@ async function readPages(distDir: string): Promise<Page[]> {
     const html = await readFile(file, "utf8")
     const readStylesheet = (href: string): string => {
       if (!/^\/(?!\/)/.test(href)) {
-        throw new Error(`${path} links the stylesheet ${href}, which is not a path on this site`)
+        throw new Error(`the stylesheet ${href} is not a path on this site`)
       }
       let css = stylesheets.get(href)
       if (css === undefined) {
@@ -115,10 +114,8 @@ async function readPages(distDir: string): Promise<Page[]> {
     try {
       chars = collectPageChars(html, readStylesheet)
     } catch (error) {
-      if (error instanceof UnsupportedCssError) {
-        throw new UnsupportedCssError(`${path}: ${error.message}`)
-      }
-      throw error
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`${path}: ${reason}`, { cause: error })
     }
     const faces: PageChars = { mobile: new Map(), desktop: new Map() }
     for (const bucket of BUCKETS) {
@@ -164,9 +161,6 @@ async function writeFonts(
       }
     }
   }
-  for (const face of FACES) {
-    if (!siteSets.has(face.id)) throw new Error(`No page has Han text in face ${face.id}`)
-  }
 
   const jobs = new Map<string, Promise<Uint8Array>>()
   const subset = (face: FaceId, codePoints: ReadonlySet<number>): Promise<Uint8Array> => {
@@ -180,7 +174,10 @@ async function writeFonts(
   }
   // Each worker cuts one subset at a time, so the large full-site sets start first and spread
   // over the workers instead of queueing behind page sets.
-  const siteJobs = FACES.map((face) => subset(face.id, siteSets.get(face.id)!))
+  const siteJobs = FACES.map((face) =>
+    // The loader downloads a site file for every face, even one no page uses.
+    subset(face.id, siteSets.get(face.id) ?? new Set(ASCII)),
+  )
   const pageJobs = checked.flatMap((faces, page) =>
     BUCKETS.flatMap((bucket) =>
       [...faces[bucket]].map(([face, codePoints]) => ({
