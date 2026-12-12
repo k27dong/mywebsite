@@ -39,11 +39,13 @@ const urlPath = (dir, file) => {
 
 // Runs in the page: each distinct font-family|weight|style, with the characters of the own text it styles.
 const COLLECT = `(() => {
+  const SVG = "http://www.w3.org/2000/svg"
   const groups = new Map()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node; (node = walker.nextNode()); ) {
     const el = node.parentElement
-    if (!el || el.closest("script, style, template, noscript, svg:not(text, tspan)")) continue
+    if (!el || el.closest("script, style, template, noscript")) continue
+    if (el.namespaceURI === SVG && el.localName !== "text" && el.localName !== "tspan") continue
     const style = getComputedStyle(el)
     const key = JSON.stringify([style.fontFamily, style.fontWeight, style.fontStyle])
     if (!groups.has(key)) groups.set(key, new Set())
