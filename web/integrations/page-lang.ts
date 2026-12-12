@@ -1,10 +1,9 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, relative } from "node:path"
+import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { AstroIntegration } from "astro"
 
-const REPORT_FILE = "/private/tmp/claude-501/s/077017693330/scratchpad/P7b/lang.md"
 const NON_PROSE = /<(pre|code|script|style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi
 const HAN = /\p{Script=Han}/gu
 const WORD = /[A-Za-z]+(?:['’][A-Za-z]+)*/g
@@ -23,11 +22,11 @@ export default function pageLang(): AstroIntegration {
     hooks: {
       "astro:build:done": ({ dir }) => {
         const root = fileURLToPath(dir)
-        const rows: string[] = []
 
         for (const file of htmlFiles(root).sort()) {
           let html = readFileSync(file, "utf8")
-          const body = /<body\b[\s\S]*<\/body>/i.exec(html)?.[0] ?? ""
+          const body = /<body\b[\s\S]*<\/body>/i.exec(html)?.[0]
+          if (body === undefined) throw new Error(`${file} has no <body>`)
           const text = body.replace(NON_PROSE, " ").replace(/<[^>]*>/g, " ")
           const han = text.match(HAN)?.length ?? 0
           const words = text.match(WORD)?.length ?? 0
@@ -40,14 +39,7 @@ export default function pageLang(): AstroIntegration {
             html = html.replace('<html lang="en"', '<html lang="zh-CN"')
             writeFileSync(file, html)
           }
-          rows.push(`| /${relative(root, file)} | ${han} | ${words} | ${lang} |`)
         }
-
-        mkdirSync(join(REPORT_FILE, ".."), { recursive: true })
-        writeFileSync(
-          REPORT_FILE,
-          ["| path | Han | words | lang |", "| --- | --- | --- | --- |", ...rows, ""].join("\n"),
-        )
       },
     },
   }
