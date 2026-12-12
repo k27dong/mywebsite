@@ -1,6 +1,6 @@
 ;(() => {
   const CJK = __CJK_FACES__
-  const CACHED_FONT_TIMEOUT_MS = 300
+  const CACHED_FONT_TIMEOUT_MS = 100
   const RECORD = "cjk-fonts:v1"
   const fonts = document.fonts
   const canLoad = window.FontFace && fonts && window.fetch
