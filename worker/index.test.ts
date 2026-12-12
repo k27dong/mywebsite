@@ -46,6 +46,24 @@ it("serves a script's fetch of a full-site file from the assets, cached for a ye
   expect(await response.text()).toBe("woff2 bytes")
 })
 
+it("gives a 304 for a full-site file the year-long header too", async () => {
+  const { calls, env } = assets(
+    new Response(null, {
+      status: 304,
+      headers: { ETag: '"site-500"', "Cache-Control": "public, max-age=0, must-revalidate" },
+    }),
+  )
+  const request = new Request(SITE_FILE, {
+    headers: { "Sec-Fetch-Dest": "empty", "If-None-Match": '"site-500"' },
+  })
+  const response = await worker.fetch(request, env)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toBe(request)
+  expect(response.status).toBe(304)
+  expect(response.headers.get("ETag")).toBe('"site-500"')
+  expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable")
+})
+
 it("passes the assets' 404 for a full-site file through unchanged", async () => {
   const missing = new Response("Not found", { status: 404 })
   const { calls, env } = assets(missing)

@@ -12,7 +12,8 @@ export default {
       return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } })
     }
     const asset = await env.ASSETS.fetch(request)
-    if (!asset.ok) return asset
+    // A 304's headers replace the stored file's, so it needs the year-long header as well.
+    if (!asset.ok && asset.status !== 304) return asset
     const response = new Response(asset.body, asset)
     response.headers.set("Cache-Control", "public, max-age=31536000, immutable")
     return response
