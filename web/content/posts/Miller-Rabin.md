@@ -207,7 +207,7 @@ bool is_composite_witness(int base, int d, int n, int s) {
 
 可RSA公司就是在这个伪随机数上面栽了跟头。这里提到的RSA公司，并不是RSA算法本身，而是一个基于此算法而成立的加密公司。2007年，微软的两名工程师发现，RSA公司所用的加密算法[Dual EC DRBG](https://en.wikipedia.org/wiki/Dual_EC_DRBG)里面包含了一个来源未知的常数Q<a href="#bib4" id="bib4ref" class="no-underline"><sup>[3]</sup></a>，没有人知道这个数字是如何生成的，公司制定的标准中也没有提及选择这个数的原因。而在这篇文章中，他们提到如果这个常数是经过特殊设计的话，只要知道了随机数列生成的前32个字节，便可以预知未来所有相同条件下产生的随机数。可因为并不知道设计者对此是否知情，也不知道常数Q的具体运作方式，他们无法肯定这是不是设计者故意留下来的漏洞，只是说是逻辑上存在的一个可能的缺陷，即使这个算法已经被NIST（美国国家标准技术管理委员会）立为了国家标准。
 
-<img class="mx-auto" src="/images/52536/dual_e.png" alt="dual_e" title="Dual Elliptic Curve" width=25% height=25%/>
+<img class="mx-auto" src="/images/52536/dual_e.webp" alt="对偶椭圆曲线示意图" title="Dual Elliptic Curve" width="409" height="410" style="width: 25%" loading="lazy" decoding="async"/>
 
 后来到了2013年的9月，斯诺登躲在香港酒店里泄露了大量的国家备忘录。人们才发现NSA（美国国家安全局）早就通过贿赂收买了RSA公司，并且故意把`Dual_EC_DRBG`这个运行速度缓慢，自带缺陷的算法写入了标准。再后来，RSA公司推出的安全软件BSafe也沿用了这个算法（虽然他们本身不一定知道算法本身有缺陷）。然而这个问题和斯诺登爆出的其他猛料相比实在不算太大的新闻，棱镜计划的丑闻程度比这个严重多了。关于`Dual_EC_DRBG`更具体的细节，在Aris Adamantiadis的[这篇博文](https://blog.0xbadc0de.be/archives/155)里有更详细的介绍。
 
