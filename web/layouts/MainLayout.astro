@@ -11,6 +11,7 @@ interface Props {
   title?: string
   description?: string
   calloutPadding?: string
+  ogType?: "website" | "article"
 }
 
 const {
@@ -19,13 +20,14 @@ const {
   tab_icon = SITE_PREVIEW_IMAGE,
   title,
   calloutPadding,
+  ogType,
 } = Astro.props
 ---
 
 <!doctype html>
 <html lang="en">
   <head>
-    <Base title={tab_title} description={tab_description} image={tab_icon} />
+    <Base title={tab_title} description={tab_description} image={tab_icon} ogType={ogType} />
   </head>
 
   <body class="bg-light font-jbmono">
