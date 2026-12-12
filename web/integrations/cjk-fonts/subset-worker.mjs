@@ -58,16 +58,23 @@ function subset({ hb, face }, codePoints, recipe, fail) {
   return font
 }
 
-parentPort.on("message", async ({ id, sourcePath, codePoints, recipe }) => {
+async function handle({ id, sourcePath, codePoints, recipe }) {
   try {
     const fail = (call) =>
       new Error(`${call} failed for ${sourcePath} with ${codePoints.length} code points`)
     if (!sources.has(sourcePath)) sources.set(sourcePath, openSource(sourcePath, fail))
     const font = subset(await sources.get(sourcePath), codePoints, JSON.parse(recipe), fail)
-    // compress returns a view into wawoff2's heap, which its next call overwrites.
+    // compress returns a view into wawoff2's heap: send a copy, never the heap itself.
     const woff2 = (await compress(font)).slice()
     parentPort.postMessage({ id, woff2 }, [woff2.buffer])
   } catch (error) {
     parentPort.postMessage({ id, error })
   }
+}
+
+let queue = Promise.resolve()
+
+parentPort.on("message", (message) => {
+  // One job at a time: a compress result lives in wawoff2's heap only until its next call.
+  queue = queue.then(() => handle(message))
 })

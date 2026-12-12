@@ -18,6 +18,7 @@ function installedVersion(packageJson: string): string {
 export const SUBSET_RECIPE = JSON.stringify({
   // Read from the installed packages, so that upgrading either one changes every cache key.
   harfbuzzjs: installedVersion(
+    // The exports map hides harfbuzzjs/package.json; reach it from the .wasm file's folder.
     join(dirname(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm")), "../package.json"),
   ),
   wawoff2: installedVersion(require.resolve("wawoff2/package.json")),
@@ -151,13 +152,18 @@ export class FontSubsetter {
     })
   }
 
-  async close(): Promise<{ hits: number; misses: number; pruned: number }> {
+  async close(options: {
+    prune: boolean
+  }): Promise<{ hits: number; misses: number; pruned: number }> {
+    await Promise.allSettled(this.#inFlight.values())
     await Promise.all(this.#lanes.map((lane) => lane.worker.terminate()))
     let pruned = 0
-    for (const name of await readdir(this.#entryDir)) {
-      if (this.#used.has(name)) continue
-      await unlink(join(this.#entryDir, name))
-      pruned++
+    if (options.prune) {
+      for (const name of await readdir(this.#entryDir)) {
+        if (this.#used.has(name)) continue
+        await unlink(join(this.#entryDir, name))
+        pruned++
+      }
     }
     return { hits: this.#hits, misses: this.#misses, pruned }
   }
