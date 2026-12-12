@@ -16,6 +16,7 @@ jobs:
   check:
     name: Astro check + build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v6
@@ -44,6 +45,11 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      # Without a Han font, a character missing from a page's font is drawn as a box in that font,
+      # which the glyph check would take for the page's own glyph.
+      - name: Install a Han font
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
 
       - name: Check glyphs
         run: node --experimental-strip-types web/integrations/cjk-fonts/check-glyphs.mjs dist

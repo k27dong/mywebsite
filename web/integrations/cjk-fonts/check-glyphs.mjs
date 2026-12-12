@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises"
+import { readFile, readdir } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 
 import { launchChrome, serveDir } from "./cdp.mjs"
@@ -11,17 +11,30 @@ const VIEWPORTS = [
   { width: 1440, height: 900, mobile: false },
 ]
 const TABS = 4
+// Rare characters that Han fonts still have: the first one no page uses is the canary.
+const CANARIES = ["龘", "靐", "齉"]
+const CANARY_FAMILY = '"Source Han Serif", serif'
 
 const hex = (char) => "U+" + char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")
 
-async function htmlFiles(dir) {
+async function filesEndingWith(dir, extension) {
   const found = []
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) found.push(...(await htmlFiles(path)))
-    else if (entry.name.endsWith(".html")) found.push(path)
+    if (entry.isDirectory()) found.push(...(await filesEndingWith(path, extension)))
+    else if (entry.name.endsWith(extension)) found.push(path)
   }
   return found
+}
+
+async function chooseCanary(pages, stylesheets) {
+  const used = new Set()
+  for (const file of [...pages, ...stylesheets]) {
+    for (const char of await readFile(file, "utf8")) used.add(char)
+  }
+  const canary = CANARIES.find((char) => !used.has(char))
+  if (!canary) throw new Error(`every canary (${CANARIES.join(" ")}) appears on the site`)
+  return canary
 }
 
 const urlPath = (dir, file) => {
@@ -37,7 +50,6 @@ const urlPath = (dir, file) => {
   return "/" + parts.join("/")
 }
 
-// Runs in the page: each distinct font-family|weight|style, with the characters of the own text it styles.
 const COLLECT = `(() => {
   const SVG = "http://www.w3.org/2000/svg"
   const groups = new Map()
@@ -54,7 +66,6 @@ const COLLECT = `(() => {
   return [...groups].map(([key, chars]) => [...JSON.parse(key), [...chars].join("")])
 })()`
 
-// Runs in the page: one off-screen span per text, in the given style, once its fonts are loaded.
 const probeExpression = (probes) => `(async () => {
   const probes = ${JSON.stringify(probes)}
   const spans = probes.map(([family, weight, style, text], index) => {
@@ -101,7 +112,7 @@ const describe = (fonts) =>
 const wrong = (fonts, expected) =>
   fonts.length === 0 || fonts.some((f) => !f.isCustomFont || f.postScriptName !== expected)
 
-async function checkPage(browser, origin, path, viewport) {
+async function checkPage(browser, origin, path, viewport, canary) {
   const page = await browser.newPage({ ...viewport, stripLocal: true, block: ["*cjk-site-*"] })
   const failures = []
   try {
@@ -125,10 +136,21 @@ async function checkPage(browser, origin, path, viewport) {
         })
       }
     }
-    if (probes.length === 0) return failures
-
-    await page.evaluate(probeExpression(probes.map((p) => [p.family, p.weight, p.style, p.han])))
-    const fonts = await drawnBy(page, probes.length)
+    await page.evaluate(
+      probeExpression([
+        [CANARY_FAMILY, "400", "normal", canary],
+        ...probes.map((p) => [p.family, p.weight, p.style, p.han]),
+      ]),
+    )
+    const [canaryFonts, ...fonts] = await drawnBy(page, probes.length + 1)
+    // A character no installed font has is drawn as a box in the stack's first font, here the
+    // page's own, so the probes could not tell a character missing from its file from one in it.
+    if (canaryFonts.length === 0 || canaryFonts.some((f) => f.isCustomFont)) {
+      throw new Error(
+        `${path} ${viewport.width}: canary ${canary} ${hex(canary)} → ${describe(canaryFonts)}: ` +
+          "no installed font draws it, so this check cannot see a character missing from a page's font",
+      )
+    }
     const failing = probes.filter((probe, i) => wrong(fonts[i], probe.expected))
     if (failing.length === 0) return failures
 
@@ -159,8 +181,10 @@ async function checkPage(browser, origin, path, viewport) {
 async function main() {
   const [dir, ...extra] = process.argv.slice(2)
   if (!dir || extra.length) throw new Error(USAGE)
-  const paths = (await htmlFiles(dir)).map((file) => urlPath(dir, file)).sort()
+  const pages = await filesEndingWith(dir, ".html")
+  const paths = pages.map((file) => urlPath(dir, file)).sort()
   if (paths.length === 0) throw new Error(`no HTML pages in ${dir}`)
+  const canary = await chooseCanary(pages, await filesEndingWith(dir, ".css"))
 
   const server = await serveDir(dir)
   const browser = await launchChrome()
@@ -172,11 +196,14 @@ async function main() {
       Array.from({ length: TABS }, async () => {
         while (next < jobs.length) {
           const { path, viewport } = jobs[next++]
-          failures.push(...(await checkPage(browser, server.url, path, viewport)))
+          failures.push(...(await checkPage(browser, server.url, path, viewport, canary)))
         }
       }),
     )
     for (const failure of failures.sort()) console.log(failure)
+    console.log(
+      `canary ${canary} ${hex(canary)}: drawn by a font that is not the page's on every page`,
+    )
     console.log(
       failures.length
         ? `${failures.length} characters are not drawn by their page's own font`
