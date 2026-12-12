@@ -1109,20 +1109,38 @@ const SCENARIOS = {
     const held = A.site[order[0]]
     // Held on the server, so only the page itself can end the request before the hold does.
     const hold = { pattern: `*${basename(held)}`, ms: HOLD_MS }
-    for (const presses of [1, 2]) {
-      const label = presses === 1 ? "one press" : "two presses within 200 ms"
+    // A's load waits for one of A's own files, held for less time than B's page, so A's load, and
+    // the page-load Astro fires with it, come after the tap and before B is swapped in.
+    const lateA = { pattern: `*${basename(A.page.mobile[order[0]])}`, ms: HOLD_MS / 2 }
+    const lateB = { pattern: `*${encodeURI(env.pathB)}`, ms: HOLD_MS }
+    for (const { label, presses, early } of [
+      { label: "one press", presses: 1 },
+      { label: "two presses within 200 ms", presses: 2 },
+      { label: "one tap before A's load", presses: 1, early: true },
+    ]) {
+      const serverHold = early ? lateB : hold
       await env.withSession(async (session) => {
-        const tab = await session.tab(PHONE)
+        const tab = await session.tab(early ? withHold(env, PHONE, lateA) : PHONE)
         const errors = []
         tab.page.on("Runtime.exceptionThrown", (e) => errors.push(e.exceptionDetails))
         // Request times are on the browser's monotonic clock; this moves them to the wall clock.
         let wall = 0
         tab.page.on("Network.requestWillBeSent", (e) => (wall = (e.wallTime - e.timestamp) * 1000))
-        await tab.goto(env.pathA)
-        const deadline = Date.now() + 15000
-        while (!(await tab.requests()).some((r) => r.path === held)) {
-          if (Date.now() > deadline) throw new Error(`${held} was never requested`)
-          await sleep(100)
+        let visit
+        if (early) {
+          // The router listens once the document is parsed, while A's load is still held back.
+          const parsed = once(tab.page, "Page.domContentEventFired")
+          visit = tab.goto(env.pathA)
+          // Awaited after the tap; this only keeps a failure from counting as unhandled before then.
+          visit.catch(() => {})
+          await parsed
+        } else {
+          await tab.goto(env.pathA)
+          const deadline = Date.now() + 15000
+          while (!(await tab.requests()).some((r) => r.path === held)) {
+            if (Date.now() > deadline) throw new Error(`${held} was never requested`)
+            await sleep(100)
+          }
         }
         if (presses === 2) {
           // The first navigation's page request then outlasts the second press, so both navigate.
@@ -1144,21 +1162,30 @@ const SCENARIOS = {
             await tab.tap(env.pathB)
           }
         })
-        const first = (await tab.requests()).find((r) => r.path === held)
-        const ended = first.end == null ? null : Math.round(first.end + wall - pressed)
-        check(
-          `${label}: the ${order[0]} site request in flight at the press fails as aborted within 100 ms`,
-          first.failed === "net::ERR_ABORTED" && ended >= 0 && ended < 100,
-          show({ failed: first.failed, endedAfterPressMs: ended }),
-        )
+        const pages = tab.page
+          .requests()
+          .slice(mark)
+          // ClientRouter loads pages with fetch(); Astro's hover prefetch asks for B as well.
+          .filter((r) => r.type === "Fetch")
+          .map(chromeRequest)
+          .filter((r) => decodeURI(r.path) === env.pathB)
+        if (early) {
+          await visit
+          check(
+            `${label}: A's load fires after the tap and before B's page arrives`,
+            pages.length === 1 && pages[0].start < tab.loadTs && tab.loadTs < pages[0].end,
+            show({ load: tab.loadTs, page: pages.map((r) => [r.start, r.end]) }),
+          )
+        } else {
+          const first = (await tab.requests()).find((r) => r.path === held)
+          const ended = first.end == null ? null : Math.round(first.end + wall - pressed)
+          check(
+            `${label}: the ${order[0]} site request in flight at the press fails as aborted within 100 ms`,
+            first.failed === "net::ERR_ABORTED" && ended >= 0 && ended < 100,
+            show({ failed: first.failed, endedAfterPressMs: ended }),
+          )
+        }
         if (presses === 2) {
-          const pages = tab.page
-            .requests()
-            .slice(mark)
-            // ClientRouter loads pages with fetch(); Astro's hover prefetch asks for B as well.
-            .filter((r) => r.type === "Fetch")
-            .map(chromeRequest)
-            .filter((r) => decodeURI(r.path) === env.pathB)
           check(
             `${label}: two navigations start less than 200 ms apart, the second cancelling the first`,
             pages.length === 2 &&
@@ -1186,6 +1213,14 @@ const SCENARIOS = {
           show(own.map((r) => r.path)),
         )
         const arrived = Math.max(...own.map((r) => r.end ?? Infinity))
+        const resumed = (await tab.since(mark)).filter((r) =>
+          ["site", "manifest"].includes(kindOf(r.path)),
+        )
+        check(
+          `${label}: every manifest or site request after the press starts after B's own files arrived`,
+          resumed.every((r) => r.start >= arrived),
+          show({ arrived, resumed: resumed.map((r) => [r.path, r.start]) }),
+        )
         const background = (await tab.requests())
           .filter((r) => ["site", "manifest"].includes(kindOf(r.path)))
           .sort((x, y) => x.start - y.start)
@@ -1228,7 +1263,7 @@ const SCENARIOS = {
           !errors.length,
           show(errors.map((e) => e.exception?.description ?? e.text)),
         )
-      }, hold)
+      }, serverHold)
     }
   },
 }

@@ -12,6 +12,7 @@
   let loaded
   let run
   let navigation
+  let swapped
 
   const width = () => (matchMedia(CJK.media.mobile).matches ? "mobile" : "desktop")
 
@@ -142,14 +143,19 @@
   })
   addEventListener("pointerover", prefetch)
   addEventListener("pointerdown", prefetch)
-  document.addEventListener("astro:before-swap", (event) => apply(event.newDocument))
+  document.addEventListener("astro:before-swap", (event) => {
+    swapped = event.signal
+    apply(event.newDocument)
+  })
   // The next page's own fonts get the connection to themselves until they have loaded.
-  document.addEventListener("astro:before-preparation", () => {
-    navigation = {}
+  document.addEventListener("astro:before-preparation", (event) => {
+    navigation = event.signal
     if (run) run.abort()
   })
   document.addEventListener("astro:page-load", () => {
     const current = navigation
+    // Astro also fires page-load at window load and for a navigation a newer one replaced.
+    if (swapped !== current) return
     fonts.ready.then(() => {
       if (navigation !== current) return
       navigation = 0
