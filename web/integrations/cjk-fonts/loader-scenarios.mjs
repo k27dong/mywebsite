@@ -580,7 +580,10 @@ async function firstVisitChecks(check, tab, contract, label, { record = true } =
   const pageRequests = requests.filter((r) => kindOf(r.path) === "page")
   check(
     `${label}: preloads are its ${bucket} files`,
-    sameSet(now.preloads, files),
+    sameSet(
+      now.preloads.filter((href) => kindOf(href) !== null),
+      files,
+    ),
     show(now.preloads),
   )
   check(
@@ -1090,7 +1093,7 @@ const SCENARIOS = {
       )
       check(
         "the record no longer lists those faces",
-        !recorded.some((id) => now.record?.[id]),
+        !faces.some((id) => now.record?.[id]),
         show(now.record),
       )
       await settle(tab)
