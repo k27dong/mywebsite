@@ -15,7 +15,13 @@ const C = LOADER_CONSTANTS
 const PHONE = { width: 390, height: 844, mobile: true }
 const DESKTOP = { width: 1440, height: 900, mobile: false }
 const HOLD_MS = 2000
-const CHROME_ONLY = new Set([4, 5, 8, 9, 10])
+// How long after T its fallback may start: timer and request latency, far below HOLD_MS.
+const TIMER_SLACK_MS = 200
+const CHROME_ONLY = new Set([4, 5, 8, 9, 10, 13])
+const LOADER = await readFile(new URL("./loader.js", import.meta.url), "utf8")
+// T comes from the loader itself, so the checks follow it when it changes.
+const CACHED_FONT_TIMEOUT_MS = Number(LOADER.match(/CACHED_FONT_TIMEOUT_MS = (\d+)/)?.[1])
+if (!CACHED_FONT_TIMEOUT_MS) throw new Error("loader.js sets no CACHED_FONT_TIMEOUT_MS")
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const kindOf = (path) =>
@@ -265,12 +271,17 @@ function chromeSession(base) {
         browser: "chrome",
         page,
         loadTs: 0,
+        responseTs: 0,
         async goto(path) {
           const loaded = once(page, "Page.loadEventFired")
           documentStart = page.requests().length
           const { errorText } = await page.send("Page.navigate", { url: new URL(path, base).href })
           if (errorText) throw new Error(`navigate ${path}: ${errorText}`)
           tab.loadTs = (await loaded).timestamp * 1000
+          const requests = page.requests().slice(documentStart)
+          const navigation = requests.find((r) => r.type === "Document")
+          if (navigation?.responded == null) throw new Error(`navigate ${path}: no response`)
+          tab.responseTs = navigation.responded * 1000
         },
         call: (name, ...args) => page.evaluate(callExpression(name, args)),
         requests: async () => page.requests().slice(documentStart).map(chromeRequest),
@@ -412,6 +423,7 @@ Promise.resolve().then(() => ${source}).then((value) => done({ value }), (error)
       const timeline = () =>
         run(`({
           load: performance.getEntriesByType("navigation")[0].loadEventStart,
+          response: performance.getEntriesByType("navigation")[0].responseStart,
           now: performance.now(),
           entries: performance.getEntriesByType("resource").map((e) => ({
             url: e.name, start: e.startTime, responseStart: e.responseStart, end: e.responseEnd,
@@ -438,11 +450,14 @@ Promise.resolve().then(() => ${source}).then((value) => done({ value }), (error)
       const tab = {
         browser: "safari",
         loadTs: 0,
+        responseTs: 0,
         async goto(path) {
           if (current !== handle) await b.call({ op: "switch", handle })
           current = handle
           await b.call({ op: "get", url: new URL(path, base).href })
-          tab.loadTs = (await timeline()).load
+          const { load, response } = await timeline()
+          tab.loadTs = load
+          tab.responseTs = response
         },
         call: (name, ...args) => run(callExpression(name, args)),
         requests: async () => (await timeline()).entries.map(request),
@@ -516,6 +531,20 @@ async function drawn(tab, env) {
         ? "page"
         : "site",
   }))
+}
+
+async function requestDelays(tab, files) {
+  const requests = await tab.requests()
+  return files.map((file) => {
+    const starts = requests.filter((r) => r.path === file).map((r) => r.start)
+    const ms = starts.length ? Math.min(...starts) - tab.responseTs : null
+    return { file, ms: ms == null ? null : Math.round(ms * 10) / 10 }
+  })
+}
+
+const measured = (delays) => {
+  const ms = delays.map((d) => d.ms).filter((x) => x != null)
+  return ms.length ? `measured ${Math.min(...ms)}–${Math.max(...ms)} ms` : "none requested"
 }
 
 const describe = (probes) => probes.map((p) => `${p.face}:${p.chars}=${p.source}`).join(" ")
@@ -838,10 +867,11 @@ const SCENARIOS = {
   },
 
   async 7(env, check) {
+    // Held on the server: a hold in front of the cache would delay the cache check as well.
     const hold = { pattern: "*cjk-site-*", ms: HOLD_MS }
     await env.withSession(async (session) => {
       const A = env.pages[env.pathA]
-      const tab = await session.tab(withHold(env, PHONE, hold))
+      const tab = await session.tab(PHONE)
       await tab.goto("/favicon.ico")
       await tab.call("setRecord", A.site, RECORD_KEY, [])
       await tab.goto(env.pathA)
@@ -856,6 +886,13 @@ const SCENARIOS = {
         now = await state(tab)
       }
       check("the record no longer lists those faces", !listed(now.record).length, show(now.record))
+      const bucket = bucketOf(now)
+      const delays = await requestDelays(tab, Object.values(A.page[bucket]))
+      check(
+        `A's ${bucket} files are requested less than T (${CACHED_FONT_TIMEOUT_MS} ms) after the document response (${measured(delays)})`,
+        delays.length > 0 && delays.every((d) => d.ms != null && d.ms < CACHED_FONT_TIMEOUT_MS),
+        show(delays),
+      )
       await settle(tab)
       probeChecks(check, "A", await drawn(tab, env), { page: facesOf(A) })
       const sizes = await env.sizes(Object.values(A.site))
@@ -934,6 +971,8 @@ const SCENARIOS = {
     // Holding the current 500 file keeps the background download from replacing the older one
     // before the probes are measured.
     const hold = { pattern: `*${basename(A.site["500"])}`, ms: HOLD_MS }
+    // The first visit cached the current file, so Chrome holds it in front of its cache instead.
+    const serverHold = env.browser === "safari" ? hold : undefined
     await env.withSession(async (session) => {
       await firstVisitRecord(check, session, env)
       const tab = await session.tab(withHold(env, PHONE, hold))
@@ -967,7 +1006,7 @@ const SCENARIOS = {
         downloads.length > 0 && after.record?.["500"] === A.site["500"],
         show({ downloads: downloads.length, record: after.record }),
       )
-    }, hold)
+    }, serverHold)
   },
 
   async 12(env, check) {
@@ -1027,6 +1066,37 @@ const SCENARIOS = {
       probeChecks(check, "A", await drawn(tab, env), { site: recorded })
     })
   },
+
+  async 13(env, check) {
+    // Only font loads of site files are held: the cache check finds them, so only T can fall back.
+    const hold = { pattern: "*cjk-site-*", resourceType: "Font", ms: HOLD_MS }
+    await env.withSession(async (session) => {
+      const { recorded } = await firstVisitRecord(check, session, env)
+      const B = env.pages[env.pathB]
+      // Without the manifest, the background download cannot add the site files back afterwards.
+      const tab = await session.tab({ ...PHONE, hold, block: [`*${basename(B.manifest)}`] })
+      await tab.goto(env.pathB)
+      const now = await state(tab)
+      const bucket = bucketOf(now)
+      const faces = recorded.filter((id) => B.page[bucket][id])
+      const files = faces.map((id) => B.page[bucket][id])
+      const delays = await requestDelays(tab, files)
+      const T = CACHED_FONT_TIMEOUT_MS
+      check(
+        `B's ${bucket} files for ${faces.join(", ")} are requested ${T}–${T + TIMER_SLACK_MS} ms after the document response (${measured(delays)})`,
+        faces.length > 0 &&
+          delays.every((d) => d.ms != null && d.ms >= T && d.ms < T + TIMER_SLACK_MS),
+        show(delays),
+      )
+      check(
+        "the record no longer lists those faces",
+        !recorded.some((id) => now.record?.[id]),
+        show(now.record),
+      )
+      await settle(tab)
+      probeChecks(check, "B", await drawn(tab, env), { page: faces })
+    })
+  },
 }
 
 function pageFile(path) {
@@ -1038,10 +1108,7 @@ function pageFile(path) {
 async function prepare(target, paths, keep) {
   const html = await Promise.all(paths.map((p) => readFile(join(target, pageFile(p)), "utf8")))
   if (!html.some((text) => text.includes("__LOADER__"))) return target
-  const loader = (await readFile(new URL("./loader.js", import.meta.url), "utf8")).replace(
-    "__CJK_FACES__",
-    () => JSON.stringify(LOADER_CONSTANTS),
-  )
+  const loader = LOADER.replace("__CJK_FACES__", () => JSON.stringify(LOADER_CONSTANTS))
   const copy = await mkdtemp(join(tmpdir(), "cjk-fixtures-"))
   keep(copy)
   await cp(target, copy, { recursive: true })
@@ -1109,8 +1176,7 @@ async function main() {
       ? null
       : await prepare(target, [pathA, pathB, pathC], (folder) => (copy = folder))
     const serve = async (hold) => {
-      const options = values.browser === "safari" ? { stripLocal: true, hold } : {}
-      const server = await serveDir(dir, options)
+      const server = await serveDir(dir, { stripLocal: values.browser === "safari", hold })
       servers.push(server)
       return server.url
     }
@@ -1150,8 +1216,8 @@ async function main() {
       async withSession(fn, hold) {
         if (stopping) throw new Error("the run is stopping")
         let sessionBase = base
-        if (values.browser === "safari" && hold) {
-          if (!dir) throw new Error("Safari needs a directory target: serveDir does the holding")
+        if (hold) {
+          if (!dir) throw new Error("a held session needs a directory target: serveDir holds")
           sessionBase = await serve(hold)
         }
         const session =

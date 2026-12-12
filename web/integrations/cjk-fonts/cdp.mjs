@@ -131,6 +131,7 @@ export async function launchChrome() {
           fromDiskCache: false,
           fromMemoryCache: false,
           status: null,
+          responded: null,
           bytes: 0,
           chunks: [],
           finished: null,
@@ -147,6 +148,7 @@ export async function launchChrome() {
         const request = byId.get(e.requestId)
         if (!request) return
         request.status = e.response.status
+        request.responded = e.timestamp
         request.fromDiskCache = !!e.response.fromDiskCache
       },
       "Network.dataReceived": (e) => {
@@ -220,7 +222,13 @@ export async function launchChrome() {
     await s("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: 5 })
     if (block.length) await s("Network.setBlockedURLs", { urls: block })
     const patterns = []
-    if (hold) patterns.push({ urlPattern: hold.pattern, requestStage: "Request" })
+    if (hold) {
+      patterns.push({
+        urlPattern: hold.pattern,
+        resourceType: hold.resourceType,
+        requestStage: "Request",
+      })
+    }
     if (stripLocal) {
       for (const resourceType of ["Document", "Stylesheet"]) {
         patterns.push({ resourceType, requestStage: "Response" })
