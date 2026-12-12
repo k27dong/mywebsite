@@ -5,7 +5,8 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/_astro/cjk-site-*"]
+    "run_worker_first": ["/_astro/cjk-site-*"],
+    "not_found_handling": "404-page"
   },
   "previews": {}
 }

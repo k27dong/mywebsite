@@ -15,6 +15,8 @@ mathjax.handlers.register(AssistiveMmlHandler(new HTMLHandler(liteAdaptor())))
 
 import cjkFonts from "./web/integrations/cjk-fonts/index.ts"
 
+import pageLang from "./web/integrations/page-lang"
+
 export default defineConfig({
   site: "https://www.kefan.me/",
   srcDir: "./web",
@@ -46,6 +48,7 @@ export default defineConfig({
       iconDir: "./web/icons",
     }),
     cjkFonts(),
+    pageLang(),
   ],
   vite: {
     plugins: [tailwindcss()],
