@@ -45,6 +45,8 @@ interface Guard {
   selector: string
   match: (node: AnyNode) => boolean
   media: number[]
+  changesFamily: boolean
+  addsHan: boolean
 }
 
 interface Applied {
@@ -79,6 +81,7 @@ type Specified = { value: string; shorthand: boolean } | "inherit" | "initial" |
 
 interface SelectorInfo {
   base: string
+  guardBase: string
   target: Target
   cascades: boolean
   dynamic: boolean
@@ -93,7 +96,16 @@ const KEPT_PROPERTIES = new Set([
   "content",
   "display",
 ])
-const GUARDED_PROPERTIES = new Set(["font", "font-family", "font-weight", "text-transform"])
+const GUARDED_PROPERTIES = new Set([
+  "font",
+  "font-family",
+  "font-weight",
+  "text-transform",
+  "content",
+])
+const FAMILY_PROPERTIES = new Set(["font", "font-family"])
+const ANY_HAN = 1
+const SERIF_HAN = 2
 const DYNAMIC_PSEUDO_CLASSES = [
   "hover",
   "active",
@@ -106,7 +118,6 @@ const DYNAMIC_PSEUDO_CLASSES = [
 const CASCADE_PSEUDOS = Object.fromEntries(
   DYNAMIC_PSEUDO_CLASSES.map((name) => [name, () => false]),
 )
-const GUARD_PSEUDOS = Object.fromEntries(DYNAMIC_PSEUDO_CLASSES.map((name) => [name, () => true]))
 const LEGACY_PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter"])
 const PSEUDO_ELEMENT_TARGETS = new Map<string, Target | null>([
   ["before", "before"],
@@ -328,32 +339,48 @@ function readSelector(selector: string): SelectorInfo | null {
   if (pseudos.some((p) => !p.element && (p.name === "host" || p.name === "host-context"))) {
     return null
   }
-  const dynamic = pseudos.some((p) => !p.element && DYNAMIC_PSEUDO_CLASSES.includes(p.name))
+  const isDynamic = (p: (typeof pseudos)[number]) =>
+    !p.element && DYNAMIC_PSEUDO_CLASSES.includes(p.name)
   const pseudoElement = pseudos.find((p) => p.element && p.depth === 0)
-  if (!pseudoElement) {
-    const key = indexKey(selector.slice(compoundStart))
-    return { base: selector, target: "element", cascades: true, dynamic, key }
+  const end = pseudoElement?.start ?? selector.length
+  let target: Target | null = "element"
+  let trailingDynamic = false
+  if (pseudoElement) {
+    const trailing = pseudos.filter((p) => p.start > pseudoElement.start)
+    const mapped = PSEUDO_ELEMENT_TARGETS.get(pseudoElement.name)
+    if (mapped === undefined || trailing.some((p) => p.element)) return null
+    const trailingText = trailing.map((p) => selector.slice(p.start, p.end)).join("")
+    if (trailing.some((p) => !isDynamic(p)) || trailingText !== selector.slice(pseudoElement.end)) {
+      throw new UnsupportedCssError(`selector "${selector}" is not supported`)
+    }
+    target = mapped
+    trailingDynamic = trailing.length > 0
   }
-  const trailing = pseudos.filter((p) => p.start > pseudoElement.start)
-  const target = PSEUDO_ELEMENT_TARGETS.get(pseudoElement.name)
-  if (target === undefined || trailing.some((p) => p.element)) return null
-  const trailingText = trailing.map((p) => selector.slice(p.start, p.end)).join("")
-  if (
-    trailing.some((p) => !DYNAMIC_PSEUDO_CLASSES.includes(p.name)) ||
-    trailingText !== selector.slice(pseudoElement.end)
-  ) {
-    throw new UnsupportedCssError(`selector "${selector}" is not supported`)
+  let guardBase = ""
+  let from = 0
+  for (const p of pseudos) {
+    if (p.element || p.depth > 0 || p.start >= end) continue
+    const close = selector[p.end] === "(" ? closingParen(selector, p.end) : p.end - 1
+    const inner = pseudos.filter((q) => q.start > p.start && q.start < close)
+    if (!isDynamic(p) && !inner.some(isDynamic)) continue
+    // ":is(*)" keeps the compound, so ".a > :hover .b" becomes ".a > :is(*) .b", not ".a > .b"
+    guardBase += `${selector.slice(from, p.start)}:is(*)`
+    from = close + 1
   }
-  let base = selector.slice(0, pseudoElement.start)
-  // a pseudo-element after a combinator (".a ::before") belongs to any element
-  if (base === "" || COMBINATOR.test(base.at(-1) ?? "")) base += "*"
+  guardBase += selector.slice(from, end)
   return {
-    base,
+    base: originatingElement(selector.slice(0, end)),
+    guardBase: originatingElement(guardBase),
     target: target ?? "element",
-    cascades: target !== null,
-    dynamic,
-    key: indexKey(selector.slice(compoundStart, pseudoElement.start)),
+    cascades: target !== null && !trailingDynamic,
+    dynamic: target === null || pseudos.some(isDynamic),
+    key: indexKey(selector.slice(compoundStart, end)),
   }
+}
+
+function originatingElement(selector: string): string {
+  // a pseudo-element after a combinator (".a ::before") belongs to any element
+  return selector === "" || COMBINATOR.test(selector.at(-1) ?? "") ? `${selector}*` : selector
 }
 
 function compileSelector(
@@ -386,15 +413,24 @@ function registration(node: AtRule): Registration {
   return { inherits, initial }
 }
 
-function referencedCustomProperties(roots: Root[]): Set<string> {
+function customPropertyValues(roots: Root[]): Map<string, string[]> {
   const values = new Map<string, string[]>()
+  for (const root of roots) {
+    root.walkDecls((decl) => {
+      if (!decl.prop.startsWith("--")) return
+      const list = values.get(decl.prop)
+      if (list) list.push(decl.value)
+      else values.set(decl.prop, [decl.value])
+    })
+  }
+  return values
+}
+
+function referencedCustomProperties(roots: Root[], values: Map<string, string[]>): Set<string> {
   const pending: string[] = []
   for (const root of roots) {
     root.walkDecls((decl) => {
-      if (!decl.prop.startsWith("--")) {
-        if (KEPT_PROPERTIES.has(decl.prop.toLowerCase())) pending.push(...varNames(decl.value))
-      } else if (values.has(decl.prop)) values.get(decl.prop)?.push(decl.value)
-      else values.set(decl.prop, [decl.value])
+      if (KEPT_PROPERTIES.has(decl.prop.toLowerCase())) pending.push(...varNames(decl.value))
     })
   }
   const seen = new Set<string>()
@@ -404,6 +440,29 @@ function referencedCustomProperties(roots: Root[]): Set<string> {
     for (const value of values.get(name) ?? []) pending.push(...varNames(value))
   }
   return seen
+}
+
+function canDrawHan(
+  value: string,
+  customValues: Map<string, string[]>,
+  seen = new Set<string>(),
+): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]
+    if (ch === "\\") i++
+    else if (ch === '"' || ch === "'") {
+      const end = skipString(value, i)
+      const text = unescapeCss(value.slice(i + 1, end - 1))
+      if ([...text].some((char) => isHan(char.codePointAt(0) ?? 0))) return true
+      i = end - 1
+    }
+  }
+  // a var() can bring in a string declared by any rule on the page
+  return varNames(value).some((name) => {
+    if (seen.has(name)) return false
+    seen.add(name)
+    return (customValues.get(name) ?? []).some((other) => canDrawHan(other, customValues, seen))
+  })
 }
 
 function keptDecls(root: Root | Rule, referenced: Set<string>, nextOrder: () => number) {
@@ -418,7 +477,12 @@ function keptDecls(root: Root | Rule, referenced: Set<string>, nextOrder: () => 
   return decls
 }
 
-function buildRules(sheets: Sheet[], referenced: Set<string>, queryId: (query: string) => number) {
+function buildRules(
+  sheets: Sheet[],
+  referenced: Set<string>,
+  customValues: Map<string, string[]>,
+  queryId: (query: string) => number,
+) {
   const rules: StyleRule[] = []
   const guards: Guard[] = []
   const registrations = new Map<string, Registration>()
@@ -448,13 +512,22 @@ function buildRules(sheets: Sheet[], referenced: Set<string>, queryId: (query: s
     const decls = keptDecls(node, referenced, nextOrder)
     if (decls.length === 0) return
     const mediaIds = media.map(queryId)
-    const guarded = decls.some((decl) => GUARDED_PROPERTIES.has(decl.prop))
+    const custom = (decl: StyleDecl) => decl.prop.startsWith("--")
+    const guarded = decls.some((decl) => GUARDED_PROPERTIES.has(decl.prop) || custom(decl))
     for (const selector of node.selectors) {
       const info = readSelector(selector)
       if (!info) continue
-      if (guarded && (info.dynamic || !info.cascades)) {
-        const match = compileSelector(info.base, GUARD_PSEUDOS, selector)
-        guards.push({ selector, match, media: mediaIds })
+      if (guarded && info.dynamic) {
+        guards.push({
+          selector,
+          match: compileSelector(info.guardBase, {}, selector),
+          media: mediaIds,
+          changesFamily: decls.some((decl) => FAMILY_PROPERTIES.has(decl.prop) || custom(decl)),
+          addsHan: decls.some(
+            (decl) =>
+              (decl.prop === "content" || custom(decl)) && canDrawHan(decl.value, customValues),
+          ),
+        })
       }
       if (!info.cascades) continue
       rules.push({
@@ -714,8 +787,15 @@ export function collectPageChars(
     queryIds.set(text, id)
     return id
   }
-  const referenced = referencedCustomProperties([...sheets.map((s) => s.root), ...inline.values()])
-  const { rules, guards, registrations, nextOrder } = buildRules(sheets, referenced, queryId)
+  const roots = [...sheets.map((s) => s.root), ...inline.values()]
+  const customValues = customPropertyValues(roots)
+  const referenced = referencedCustomProperties(roots, customValues)
+  const { rules, guards, registrations, nextOrder } = buildRules(
+    sheets,
+    referenced,
+    customValues,
+    queryId,
+  )
 
   const index = new Map<string, StyleRule[]>()
   const universal: StyleRule[] = []
@@ -760,43 +840,46 @@ export function collectPageChars(
   const collectIn = (matches: boolean[]): Map<FaceId, Set<number>> => {
     const env: Env = { matches, registrations }
     const chars = new Map<FaceId, Set<number>>()
-    const hanElements: Element[] = []
+    const hanText = new Map<Element, number>()
 
-    const draw = (text: string, style: Computed): boolean => {
+    const draw = (text: string, style: Computed): number => {
       const face = chooseFace(style.family, style.weight)
-      if (!face) return false
-      const set = chars.get(face) ?? new Set<number>()
-      chars.set(face, set)
+      let set: Set<number> | undefined
+      if (face) {
+        set = chars.get(face) ?? new Set<number>()
+        chars.set(face, set)
+      }
       let han = false
       for (const ch of transformText(text, style.transform)) {
         const codePoint = ch.codePointAt(0) ?? 0
         if (WHITE_SPACE_CONTROLS.has(codePoint)) continue
-        set.add(codePoint)
+        set?.add(codePoint)
         han ||= isHan(codePoint)
       }
-      return han
+      if (!han) return 0
+      return face ? ANY_HAN | SERIF_HAN : ANY_HAN
     }
 
     const visit = (
       element: Element,
       parent: Computed | null,
       svg: "none" | "shapes" | "text",
-    ): boolean => {
-      if (SKIPPED_SUBTREES.has(element.name)) return false
+    ): number => {
+      if (SKIPPED_SUBTREES.has(element.name)) return 0
       const targets = cascades.get(element)
       const style = computeStyle(targets?.get("element") ?? NO_DECLARATIONS, parent, env)
       const pseudo = (target: Target) => {
         const cascade = targets?.get(target)
         return cascade && computeStyle(cascade, style, env)
       }
-      let han = false
+      let han = 0
       const before = pseudo("before")
-      if (before) han = draw(contentText(before, env), before) || han
+      if (before) han |= draw(contentText(before, env), before)
       const { placeholder, value } = element.attribs
       if (placeholder && (element.name === "input" || element.name === "textarea")) {
-        han = draw(placeholder, pseudo("placeholder") ?? style) || han
+        han |= draw(placeholder, pseudo("placeholder") ?? style)
       }
-      if (value && element.name === "input") han = draw(value, style) || han
+      if (value && element.name === "input") han |= draw(value, style)
       const inner =
         svg === "none"
           ? element.name === "svg"
@@ -806,23 +889,33 @@ export function collectPageChars(
             ? "text"
             : svg
       for (const child of element.children) {
-        if (isText(child) && inner !== "shapes") han = draw(child.data, style) || han
-        else if (isTag(child)) han = visit(child, style, inner) || han
+        if (isText(child) && inner !== "shapes") han |= draw(child.data, style)
+        else if (isTag(child)) han |= visit(child, style, inner)
       }
       const after = pseudo("after")
-      if (after) han = draw(contentText(after, env), after) || han
-      if (han) hanElements.push(element)
+      if (after) han |= draw(contentText(after, env), after)
+      if (han) hanText.set(element, han)
       return han
     }
 
     for (const child of document.children) if (isTag(child)) visit(child, null, "none")
     for (const guard of guards) {
       if (!guard.media.every((id) => matches[id])) continue
-      const element = hanElements.find((candidate) => guard.match(candidate))
-      if (element) {
-        throw new UnsupportedCssError(
-          `"${guard.selector}" sets font, font-family, font-weight or text-transform in a state the build cannot see, on <${element.name}> with Han text in a 思源宋体 stack`,
-        )
+      for (const element of guard.addsHan ? styled : hanText.keys()) {
+        const han = hanText.get(element) ?? 0
+        let reason: string | null = null
+        if ((han & SERIF_HAN) !== 0) {
+          reason = "has Han text in a 思源宋体 stack"
+        } else if (guard.changesFamily && (han & ANY_HAN) !== 0) {
+          reason = "has Han text, and the rule can change its font family"
+        } else if (guard.addsHan) {
+          reason = "gets Han content from the rule"
+        }
+        if (reason && guard.match(element)) {
+          throw new UnsupportedCssError(
+            `"${guard.selector}" styles a state the build cannot see, and <${element.name}> ${reason}`,
+          )
+        }
       }
     }
     return chars

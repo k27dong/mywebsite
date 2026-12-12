@@ -11,6 +11,10 @@ function chars(map: Map<FaceId, Set<number>>, face: FaceId): string {
   return String.fromCodePoint(...(map.get(face) ?? []))
 }
 
+function guardHit(selector: string): string {
+  return `"${selector}" styles a state the build cannot see`
+}
+
 function collect(css: string, body: string): PageChars {
   return collectPageChars(
     `<html><head><style>${css}</style></head><body>${body}</body></html>`,
@@ -159,6 +163,71 @@ it("hoverGuard", () => {
   expect(() => collect(`${STACK}p::first-line{font-weight:700}`, `<p class="s">中</p>`)).toThrow(
     "p::first-line",
   )
+})
+
+it("guardRemovesDynamicParts", () => {
+  const body = `<p class="s a not-hover:font-bold">悬</p>`
+  expect(() =>
+    collect(`${STACK}.not-hover\\:font-bold:not(*:hover){font-weight:700}`, body),
+  ).toThrow(guardHit(".not-hover\\:font-bold:not(*:hover)"))
+  expect(() => collect(`${STACK}.a:hover:not(:focus){font-weight:700}`, body)).toThrow(
+    guardHit(".a:hover:not(:focus)"),
+  )
+  expect(() =>
+    collect(
+      `${STACK}.gh:is(:where(.group):hover *){font-weight:700}`,
+      `<div class="group"><p class="s gh">悬</p></div>`,
+    ),
+  ).toThrow(guardHit(".gh:is(:where(.group):hover *)"))
+  expect(() =>
+    collect(
+      `${STACK}.a > :hover .b{font-weight:700}`,
+      `<div class="a"><section><p class="s b">中</p></section></div>`,
+    ),
+  ).toThrow(guardHit(".a > :hover .b"))
+})
+
+it("guardWatchesContentCustomPropertiesAndFamilies", () => {
+  expect(() => collect(`${STACK}.x:hover::after{content:"新"}`, `<p class="s x">ab</p>`)).toThrow(
+    guardHit(".x:hover::after"),
+  )
+  expect(() =>
+    collect(`${STACK}.x:hover{--w:700}.x{font-weight:var(--w,400)}`, `<p class="s x">中</p>`),
+  ).toThrow(guardHit(".x:hover"))
+  expect(() =>
+    collect(
+      `.m{font-family:sans-serif}.m:hover{font-family:"Source Han Serif"}`,
+      `<p class="m">中</p>`,
+    ),
+  ).toThrow(guardHit(".m:hover"))
+  expect(() =>
+    collect(
+      `${STACK}.y:hover::after{--tw-content:"新";content:var(--tw-content)}`,
+      `<p class="s y">ab</p>`,
+    ),
+  ).toThrow(guardHit(".y:hover::after"))
+  expect(() =>
+    collect(
+      `${STACK}.z:hover{--label:"新"}.z::after{content:var(--label,"")}`,
+      `<p class="s z">ab</p>`,
+    ),
+  ).toThrow(guardHit(".z:hover"))
+  expect(() =>
+    collect(
+      `${STACK}:root{--note:"新"}.q:hover::after{content:var(--note)}`,
+      `<p class="s q">ab</p>`,
+    ),
+  ).toThrow(guardHit(".q:hover::after"))
+})
+
+it("guardPassesLatinAndOtherStacks", () => {
+  const css = `${STACK}.sans{font-family:sans-serif}.hover\\:font-bold:hover{font-weight:700}`
+  const latin = collect(css, `<p class="s hover:font-bold">ab</p>`)
+  expect(chars(latin.desktop, "400")).toBe("ab")
+  expect(chars(latin.desktop, "700")).toBe("")
+  expect(() => collect(css, `<p class="sans hover:font-bold">中</p>`)).not.toThrow()
+  const trailing = collect(`${STACK}.t::after:hover{content:"x"}`, `<p class="s t">ab</p>`)
+  expect(chars(trailing.desktop, "400")).toBe("ab")
 })
 
 it("unknownMediaFeatureThrows", () => {
