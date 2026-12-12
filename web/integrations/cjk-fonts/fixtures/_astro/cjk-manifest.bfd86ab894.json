@@ -1,0 +1,37 @@
+{
+  "pages": {
+    "/a/": {
+      "mobile": {
+        "400": "/_astro/cjk-page-400.a5a7d77efb.woff2",
+        "500": "/_astro/cjk-page-500.2fbe5ef075.woff2",
+        "600": "/_astro/cjk-page-600.eb38314f97.woff2",
+        "700": "/_astro/cjk-page-700.c80c875e81.woff2",
+        "800": "/_astro/cjk-page-800.d0ffdce053.woff2"
+      },
+      "desktop": {
+        "400": "/_astro/cjk-page-400.c52ee82d22.woff2",
+        "500": "/_astro/cjk-page-500.3f79346af8.woff2",
+        "600": "/_astro/cjk-page-600.eb38314f97.woff2",
+        "700": "/_astro/cjk-page-700.c80c875e81.woff2",
+        "800": "/_astro/cjk-page-800.d0ffdce053.woff2"
+      }
+    },
+    "/b/": {
+      "mobile": {
+        "400": "/_astro/cjk-page-400.b241dff556.woff2",
+        "500": "/_astro/cjk-page-500.72c8c162ae.woff2",
+        "600": "/_astro/cjk-page-600.00b7cf3fc7.woff2",
+        "700": "/_astro/cjk-page-700.347cbb435d.woff2",
+        "800": "/_astro/cjk-page-800.d8d4b6268c.woff2"
+      },
+      "desktop": {
+        "400": "/_astro/cjk-page-400.47fa72fcc6.woff2",
+        "500": "/_astro/cjk-page-500.d3de6d1956.woff2",
+        "600": "/_astro/cjk-page-600.00b7cf3fc7.woff2",
+        "700": "/_astro/cjk-page-700.347cbb435d.woff2",
+        "800": "/_astro/cjk-page-800.d8d4b6268c.woff2"
+      }
+    },
+    "/c/": { "mobile": {}, "desktop": {} }
+  }
+}
