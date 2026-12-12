@@ -5,6 +5,13 @@ import tailwindcss from "@tailwindcss/vite"
 import icon from "astro-icon"
 import remarkMath from "remark-math"
 import rehypeMathjax from "rehype-mathjax"
+import { mathjax } from "mathjax-full/js/mathjax.js"
+import { liteAdaptor } from "mathjax-full/js/adaptors/liteAdaptor.js"
+import { HTMLHandler } from "mathjax-full/js/handlers/html/HTMLHandler.js"
+import { AssistiveMmlHandler } from "mathjax-full/js/a11y/assistive-mml.js"
+
+// rehype-mathjax registers a plain handler; this wrapped one is picked first and keeps the hidden MathML that screen readers read
+mathjax.handlers.register(AssistiveMmlHandler(new HTMLHandler(liteAdaptor())))
 
 import cjkFonts from "./web/integrations/cjk-fonts/index.ts"
 
