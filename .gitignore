@@ -45,10 +45,6 @@ Secrets*.toml
 # Astro
 /.astro
 
-# Fontbook (generated)
-/.glyphhanger
-public/fonts/.char_count
-
 # Helper data (generated)
 data/
 

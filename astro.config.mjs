@@ -4,6 +4,8 @@ import sitemap from "@astrojs/sitemap"
 import tailwindcss from "@tailwindcss/vite"
 import icon from "astro-icon"
 
+import cjkFonts from "./web/integrations/cjk-fonts/index.ts"
+
 export default defineConfig({
   site: "https://www.kefan.me/",
   srcDir: "./web",
@@ -32,6 +34,7 @@ export default defineConfig({
     icon({
       iconDir: "./web/icons",
     }),
+    cjkFonts(),
   ],
   vite: {
     plugins: [tailwindcss()],

@@ -53,7 +53,7 @@ https://www.kefan.me/
 
 - **Secure Cloud Infrastructure:** Hosted on [AWS Lightsail](https://aws.amazon.com/lightsail/), the backend uses `systemd` and [Infisical](https://infisical.com/) for resilient management. Fronted by [Caddy](https://caddyserver.com/) and [Cloudflare](https://cloudfare.com/), the setup ensures a fast, secure, and globally available environment.
 
-- **Better Font Loading:** Font size has been minimized using `pyftsubset`. The original font, primarily in [Source Han Serif](https://source.typekit.com/source-han-serif/), was reduced from some 50MB to 4MB, resulting the page to load significantly faster.
+- **Better Font Loading:** Each page downloads only the Chinese characters it uses, subset at build time with HarfBuzz, and the full-site set downloads in the background after load.
 
 - **CI/CD with GitHub Actions:** Continuous Integration and Deployment are streamlined using [GitHub Actions](https://github.com/features/actions), enabling a easy edit-build-test-debug-deploy loop for a smooth development process.
 
@@ -91,7 +91,6 @@ I've included a few scripts to help with development and maintenance:
 - `gen_blogpost`: Generates a new blog post entry, saved as `new.md`.
 - `gen_booknote`: Generates a new booknote entry, saved as `new.md`.
 - `sync_content`: Synchronizes the `docs/` folder with the `content/` folder used by the frontend.
-- `sync_fontbook`: Extract the unique characters used across the site, reads the original font files from the `assets/` folder, generates optimized font subsets, then update the `public/` folder with the new, smaller font files.
 
 To run any of these scripts, use the following command:
 
