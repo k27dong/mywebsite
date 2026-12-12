@@ -4,6 +4,8 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { extname, join, normalize, sep } from "node:path"
 
+import worker from "../../../worker/index.ts"
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const LOCAL_SOURCE = /local\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)\s*,\s*/g
@@ -303,6 +305,25 @@ const TYPES = {
 export async function serveDir(dir, { stripLocal = false, hold } = {}) {
   const root = normalize(dir)
   const holdUrl = hold && wildcard(hold.pattern)
+  const assets = {
+    async fetch(request) {
+      const file = join(root, decodeURIComponent(new URL(request.url).pathname))
+      const body = await readFile(file).catch(() => null)
+      if (!body) {
+        return new Response("Not found", {
+          status: 404,
+          headers: { "Content-Type": TYPES[".txt"] },
+        })
+      }
+      return new Response(body, {
+        headers: {
+          "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
+          // The _headers rules do not apply to responses that pass through the Worker.
+          "Cache-Control": "public, max-age=0, must-revalidate",
+        },
+      })
+    },
+  }
   let origin
   const server = createServer(async (req, res) => {
     let path
@@ -313,15 +334,21 @@ export async function serveDir(dir, { stripLocal = false, hold } = {}) {
       return
     }
     if (holdUrl?.test(origin + req.url)) await sleep(hold.ms)
-    // Like the production Worker: a font load that reaches the server is a cache miss, and the
-    // empty 404 fails that face at once instead of downloading the whole site file.
-    if (path.startsWith("/_astro/cjk-site-") && req.headers["sec-fetch-dest"] === "font") {
-      res.writeHead(404, { "Cache-Control": "no-store", "Content-Length": 0 }).end()
-      return
-    }
     let file = normalize(join(root, path))
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403, { "Content-Type": TYPES[".txt"] }).end("Forbidden")
+      return
+    }
+    // Production runs the Worker first for these paths (run_worker_first).
+    if (path.startsWith("/_astro/cjk-site-")) {
+      const request = new Request(origin + req.url, { method: req.method, headers: req.headers })
+      const response = await worker.fetch(request, { ASSETS: assets })
+      const body = Buffer.from(await response.arrayBuffer())
+      res.writeHead(response.status, {
+        ...Object.fromEntries(response.headers),
+        "Content-Length": body.length,
+      })
+      res.end(req.method === "HEAD" ? undefined : body)
       return
     }
     const info = await stat(file).catch(() => null)
