@@ -1,5 +1,3 @@
-import { PUBLIC_API_URL } from "astro:env/client"
-
 export const SITE_TITLE = "kefan.me"
 export const SITE_DESCRIPTION = "Kefan Dong's personal website"
 export const SITE_PREVIEW_IMAGE = "/favicon.png"
@@ -14,6 +12,3 @@ export const EDUCATION = {
   time: "2018 - 2023",
   link: "https://uwaterloo.ca/electrical-computer-engineering/",
 }
-
-// API Configuration
-export const API_BASE_URL = PUBLIC_API_URL

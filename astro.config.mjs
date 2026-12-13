@@ -1,4 +1,4 @@
-import { defineConfig, envField } from "astro/config"
+import { defineConfig } from "astro/config"
 
 import sitemap from "@astrojs/sitemap"
 import tailwindcss from "@tailwindcss/vite"
@@ -32,15 +32,6 @@ export default defineConfig({
   output: "static",
   build: {
     inlineStylesheets: "always",
-  },
-  env: {
-    schema: {
-      PUBLIC_API_URL: envField.string({
-        context: "client",
-        access: "public",
-        default: "http://localhost:5000",
-      }),
-    },
   },
   integrations: [
     sitemap(),
